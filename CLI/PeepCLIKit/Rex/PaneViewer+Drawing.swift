@@ -148,6 +148,7 @@ extension PaneViewer {
             return
         }
         let index = tile.top / PaneConversation.tileHeight
+        requested.remove(index)
         let imageID = nextImageID
         nextImageID = nextImageID == UInt32.max ? 1 << 24 : nextImageID + 1
         output.terminal += KittyGraphics.transmit(
@@ -174,5 +175,23 @@ extension PaneViewer {
             reportedTop = top
             output.messages.append(.command(.scrolled(top: top)))
         }
+    }
+
+    /// A graphics reply. The terminal drops images nothing shows when it runs short of room
+    /// (Rex: the oldest unplaced ones, past about 150 MB); placing one then fails with ENOENT,
+    /// so a tile of ours that is gone is asked for again, quietly. Other errors show.
+    mutating func graphicsReply(imageID: UInt32?, message: String, into output: inout Output) {
+        guard message != "OK" else {
+            return
+        }
+        if message.hasPrefix("ENOENT"), let imageID,
+            let index = tiles.first(where: { $0.value.imageID == imageID })?.key
+        {
+            tiles[index] = nil
+            output.messages += requests()
+            return
+        }
+        statusMessage = "Graphics error: \(message)"
+        output.terminal += statusLine()
     }
 }

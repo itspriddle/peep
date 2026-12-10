@@ -224,11 +224,8 @@ struct PaneViewer {
         case .resize(let rows, let columns, let pixelHeight, let pixelWidth):
             resize(Geometry(rows: rows, columns: columns, pixelWidth: pixelWidth, pixelHeight: pixelHeight), now: now)
             output.terminal += "\u{1B}[2J" + redraw(forced: true)
-        case .graphics(_, let message):
-            if message != "OK" {
-                statusMessage = "Graphics error: \(message)"
-                output.terminal += statusLine()
-            }
+        case .graphics(let imageID, let message):
+            graphicsReply(imageID: imageID, message: message, into: &output)
         case .key(let key):
             self.key(key, now: now, into: &output)
         case .mouse(let mouse):
