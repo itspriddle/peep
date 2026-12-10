@@ -15,6 +15,7 @@ them when the milestone is broken down.
 | [Gate](#gate-choose-the-name)           | Choose the final name          | -         | Done   |
 | [M6](#m6-distribution-and-v010)         | Distribution                   | **0.1.0** | Done   |
 | [M7](#m7-diagrams)                      | Diagrams                       | -         |        |
+| [M8](#m8-rex-panes)                     | Rex panes                      | -         |        |
 | [1.0](#10)                              | PDF, math, RTL, proofreading…  | 1.0       |        |
 
 ## M0: Foundation
@@ -1036,6 +1037,33 @@ within the security model: tracking issue #118, integration branch `feature/m7-d
   redrawn after live reloads and on theme or appearance changes, off with Render diagrams; a
   block it can't draw stays code with a note. `peep --html`, Copy as HTML, and Quick Look keep
   the code block.
+
+## M8: Rex panes
+
+Peep's rendered page inside a pane of [Rex](https://www.superlogical.com/rex), the terminal
+multiplexer, like rexworks' md-viewer but with Peep's own renderer and no editor features.
+Tracking issue #136, integration branch `feature/m8-rex-panes`.
+
+- The pane runs `peep rex view FILE`, a thin terminal client: raw input, kitty graphics, the
+  pane's colors (OSC 10/11/4, mode 2031). Peep.app renders: a `PaneServer` socket, and per pane
+  an unregistered `MarkdownDocument` (live reload, settings, preprocessors) and an offscreen
+  web view whose page is drawn as tiles (`WKWebView.pdf` per rect, rasterized) into shared
+  memory the terminal reads (`t=s`). The client caches tiles and scrolls locally.
+- Colors follow the terminal by default (`Theme.terminal`, generated from the palette, CSS from
+  `ThemeColor.hex` only); `--theme` picks a Peep theme. A document's `peep.theme` doesn't
+  apply in panes.
+- Keys: scrolling, links (`.md` in the same pane, with back and forward), find, zoom, `o` to
+  pop out to a Peep window at the same place, `?` for help.
+- `peep rex open FILE` puts a file in a pane beside the caller (`REX_BLOCK`, else the focused
+  block), reusing a pane already showing it; agents can run it. Dispatched by hand in
+  `PeepMain` so a file named `rex` still opens.
+- Clicks in Rex: with Peep the default Markdown app and Settings > Reading's new setting on,
+  an Open Documents event sent by Rex goes to `peep rex open` instead of a window; every other
+  open is unchanged. `peep rex setup` and `peep rex doctor`.
+- Starts with a spike: Rex's kitty graphics support (`t=s`, source-rect placements), color
+  replies, pixel mouse; offscreen PDF tile fidelity; the sender of a Rex click on cold launch.
+- Out of scope: remote Rex servers, editing, an agent skill installer, a Cmd-F binding in Rex's
+  config.
 
 ## 1.0
 
