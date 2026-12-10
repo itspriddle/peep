@@ -137,4 +137,42 @@ extension PaneViewer {
     static let help =
         "j/k scroll  d/u half page  space/b page  g/G top/end  / find  n/N next  "
         + "H/L back/forward  +/-/0 zoom  o open in Peep  r colors  q quit"
+
+    /// A tile arrived: transmit it, replacing the stale one at its place, and redraw. A stale
+    /// tile's memory is unlinked instead.
+    mutating func show(_ tile: PaneTile, into output: inout Output) {
+        guard let document, tile.generation == document.generation,
+            tile.top % PaneConversation.tileHeight == 0
+        else {
+            output.unlink.append(tile.sharedMemoryName)
+            return
+        }
+        let index = tile.top / PaneConversation.tileHeight
+        let imageID = nextImageID
+        nextImageID = nextImageID == UInt32.max ? 1 << 24 : nextImageID + 1
+        output.terminal += KittyGraphics.transmit(
+            imageID: imageID, width: tile.width, height: tile.height, sharedMemoryName: tile.sharedMemoryName)
+        if let old = tiles[index] {
+            output.terminal += KittyGraphics.delete(imageID: old.imageID)
+        }
+        tiles[index] = Tile(
+            imageID: imageID, generation: tile.generation, height: tile.height, links: tile.links, placement: nil)
+        output.terminal += redraw(forced: false)
+    }
+
+    /// After scrolling, tell the app the new top once it settles (`scrollReportDelay`).
+    mutating func scheduleScrollReport(now: Double) {
+        if document != nil, top != reportedTop, deadlines.scroll == nil {
+            deadlines.scroll = now + Self.scrollReportDelay
+        }
+    }
+
+    /// Sends `scrolled` when the view isn't where the app last placed it.
+    mutating func reportScroll(into output: inout Output) {
+        deadlines.scroll = nil
+        if top != reportedTop, document != nil {
+            reportedTop = top
+            output.messages.append(.command(.scrolled(top: top)))
+        }
+    }
 }
