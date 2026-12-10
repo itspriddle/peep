@@ -387,6 +387,16 @@ lock the build database.
   `AppLocator` (which app), `WindowsClosedWaiter` and `DarwinNotification` (`--wait`), and the
   stdin handoff; `InterruptCancellation` turns signals into cancellation around a preprocessor
   run.
+  `CLI/PeepCLIKit/Rex/` (M8): `peep rex`, its own `RexCommand` (not a `PeepCommand`
+  subcommand: FILE would swallow it), run by `PeepMain` only when `RexCommand.handles(_:)`
+  (`rex` plus a subcommand or help), so a file named `rex` still opens. `view` (#133) is a thin
+  pane client: `PaneViewer` (all the logic, no I/O: terminal events and `PaneMessage`s in,
+  terminal output and messages out; tiles placed with source rects, status line on the last
+  row, text through `TerminalText.printable`), `PaneViewer+Input` (keys, mouse, find),
+  `TerminalInputParser` (untrusted input to `TerminalEvent`s), `KittyGraphics`,
+  `TerminalModes`, and the I/O: `TerminalSession` (raw mode), `PaneConnection` (the app's
+  socket, launching it hidden), `PaneRunLoop` (`poll` on the terminal, the socket, and a
+  signal pipe). Debug only: `PEEP_TEST_PANE_SOCKET` and `PEEP_TEST_PANE_SCALE`.
 - `Tests/PeepCLITests`: CLI tests under `swift test`. `CLIHarness.run` parses and runs the command
   in-process against a fake `CLIEnvironment` (captured streams, `RecordingAppOpener`);
   `CLIBinary.run` runs the built `peep` with stdin and captures stdout, stderr, and the status.
