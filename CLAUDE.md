@@ -278,8 +278,11 @@ lock the build database.
     (`render(_:of:)`; tests await `pendingRender`), so `content` is `nil` until the first render
     lands; a newer read, `setContent`, or `close()` drops and cancels a render in flight
     (stopping a custom preprocessor run). Every load and
-    revert goes through `setContent(_:)`, which tells each `DocumentWindowController`
-    (and re-renders content made with outdated Markdown settings, #55).
+    revert goes through `setContent(_:)`, which tells each `DocumentContentObserver`
+    (`addContentObserver(_:)`, held weakly; a `DocumentWindowController` registers while it
+    belongs to the document, and something showing a document without a window registers
+    itself, #130), as does each `isRendering` change (and re-renders content made with
+    outdated Markdown settings, #55).
     `DocumentController` (the shared `NSDocumentController`) finds open files by identity,
     skips gone files on restore, types extensionless text files (`ExtensionlessText`) as
     plain text, and turns a verified standard input handoff into an untitled
@@ -320,7 +323,9 @@ lock the build database.
     flight; `updateRenderActivity()` tells each window).
   - `Window/`: `DocumentWindowController` (one per window, in the responder chain; feature
     actions go in `DocumentWindowController+<Feature>.swift`, menu validation in the one
-    `validateMenuItem` switch in `+Outline.swift`), `DocumentWindow` (restorable state),
+    `validateMenuItem` switch in `+Outline.swift`; it puts pages in its web view through a
+    `PageDisplayer`, then scrolls, marks changes, and fills the outline in its `ready`
+    callback), `DocumentWindow` (restorable state),
     `DocumentView` (SwiftUI root: find bar, file status and remote image bars, link status),
     `WindowChrome` (the theme colors of the titlebar border and status bar; the titlebar is
     transparent over the theme-colored window background, `applyWindowChrome()` also fills the
@@ -331,7 +336,11 @@ lock the build database.
   - `WebView/`: `WebViewCoordinator` owns the `DocumentWebView` (drops, context menu trimming):
     `prepareForFirstLoad()` (a blank page while the first render runs), `load`, `updateContent`,
     and the async bridge (`readingPosition()`, `scroll(toSourceLine:)`,
-    `scroll(toFragment:)`). `WebViewPrewarmer` starts the first window's web view at launch
+    `scroll(toFragment:)`). `PageDisplayer` (#130, shared by windows and windowless displays)
+    puts pages in a coordinator's web view one at a time, in order: swapped in place while the
+    base URL and CSP are unchanged, else loaded keeping the reading position; it waits for a
+    mermaid page's diagrams before its `ready` callback and allows one crash recovery per
+    content change (`shouldRecoverFromCrash()`). `WebViewPrewarmer` starts the first window's web view at launch
     (#40). `WebViewConfiguration` holds preferences and user scripts;
     `LocalResourceSchemeHandler` serves `peep-doc` images; `+Navigation.swift` applies
     `LinkPolicy`. Mermaid (#117): `DiagramScripts` (the `peep-diagrams` world, no message

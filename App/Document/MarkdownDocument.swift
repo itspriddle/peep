@@ -52,9 +52,13 @@ final class MarkdownDocument: NSDocument {
     var fileStatus: FileStatus = .current
 
     /// Whether a render (`pendingRender`) or a live reload is in flight: the windows show a
-    /// progress indicator if it runs long (#58). Each window hears of a change through
-    /// `DocumentWindowController.renderActivityDidChange()`.
+    /// progress indicator if it runs long (#58). Each content observer (a window) hears of a
+    /// change through `DocumentContentObserver.renderActivityDidChange()`.
     private(set) var isRendering = false
+
+    /// What shows this document (its windows, and anything displaying it without one), told
+    /// of each content and render activity change (`DocumentContentObserver`).
+    @ObservationIgnored let contentObservers = ContentObserverList()
 
     /// Watches the file while the document has windows (live reload).
     @ObservationIgnored private var liveReloader: LiveReloader?
@@ -271,8 +275,8 @@ final class MarkdownDocument: NSDocument {
                 CustomProgramRun(documentName: documentName, date: .now, error: content.processorError))
         }
         fileStatus = .current
-        for case let controller as DocumentWindowController in windowControllers {
-            controller.documentContentDidChange()
+        for observer in contentObservers.current() {
+            observer.documentContentDidChange()
         }
         renderIfSettingsChanged()
         updateRenderActivity()
@@ -298,8 +302,8 @@ final class MarkdownDocument: NSDocument {
             return
         }
         isRendering = rendering
-        for case let controller as DocumentWindowController in windowControllers {
-            controller.renderActivityDidChange()
+        for observer in contentObservers.current() {
+            observer.renderActivityDidChange()
         }
     }
 
