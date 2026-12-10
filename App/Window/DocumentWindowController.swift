@@ -15,15 +15,11 @@ final class DocumentWindowController: NSWindowController {
     /// The document this window shows, once `NSDocument.addWindowController` has set it.
     var markdownDocument: MarkdownDocument? { document as? MarkdownDocument }
 
-    private var displayTask: Task<Void, Never>?
-    /// The base URL of the loaded page; content swaps in place only while it is unchanged.
-    private var loadedBaseURL: URL?
-    /// The CSP of the loaded page. A swap keeps it, so a page that needs another one is loaded.
-    private var loadedContentSecurityPolicy: ContentSecurityPolicy?
+    /// Loads or swaps the document's pages into the web view, in order.
+    private let displayer: PageDisplayer
     /// Whether the window's first page is still to load (the blank page shows, #32). The render
     /// progress indicator (#58) and the outline's first fill go by it.
     private(set) var isWaitingForFirstPage = true
-    private var canRecoverFromCrash = true
     /// A fragment to scroll to once the page loads (a link opened this document with `#…`).
     var pendingFragment: String?
     /// The last reported reading position (source line), saved with window restoration.
@@ -112,6 +108,7 @@ final class DocumentWindowController: NSWindowController {
         renderProgress: RenderProgress = RenderProgress()
     ) {
         self.coordinator = coordinator
+        displayer = PageDisplayer(coordinator: coordinator)
         self.renderProgress = renderProgress
         self.outlinePreference = outlinePreference
         self.statusBarPreference = statusBarPreference
@@ -157,10 +154,15 @@ final class DocumentWindowController: NSWindowController {
     override var document: AnyObject? {
         didSet {
             if document == nil, oldValue != nil {
+                (oldValue as? MarkdownDocument)?.removeContentObserver(self)
                 releaseContent()
                 return
             }
-            guard let markdownDocument, window?.contentViewController == nil else {
+            guard let markdownDocument else {
+                return
+            }
+            markdownDocument.addContentObserver(self)
+            guard window?.contentViewController == nil else {
                 return
             }
             let hostingController = NSHostingController(
@@ -191,8 +193,7 @@ final class DocumentWindowController: NSWindowController {
     /// document, web view, and web content process stayed alive with it.
     private func releaseContent() {
         closeDiagramWindow()
-        displayTask?.cancel()
-        displayTask = nil
+        displayer.cancel()
         window?.contentViewController = nil
     }
 
@@ -204,12 +205,12 @@ final class DocumentWindowController: NSWindowController {
     /// changed (the file moved) or the CSP did (remote images opted in, #20) is the page loaded
     /// again, and the position restored after.
     func documentContentDidChange() {
-        canRecoverFromCrash = true
+        displayer.contentDidChange()
         display()
     }
 
-    /// Shows the document's current content. Display tasks run one at a time, in order; a task
-    /// that a newer one superseded before it started is skipped.
+    /// Shows the document's current content through `displayer` (one display at a time, in
+    /// order; one a newer one superseded before it started is skipped).
     private func display() {
         guard let markdownDocument, let page = displayedPage else {
             return
@@ -228,24 +229,20 @@ final class DocumentWindowController: NSWindowController {
         let baseURL = coordinator.documentURL(forFileAt: markdownDocument.fileURL)
         let changes = markdownDocument.contentChanges
         let raises = markdownDocument.raiseTarget === self
-        let previous = displayTask
-        previous?.cancel()
-        displayTask = Task { [coordinator, weak self] in
-            await previous?.value
-            guard !Task.isCancelled, let self else {
-                return
-            }
-            do {
-                try await loadOrSwap(page, baseURL: baseURL)
-                let isFirstPage = isWaitingForFirstPage
-                if isFirstPage {
-                    isWaitingForFirstPage = false
-                    updateRenderProgress()
+        // `PageDisplayer` waits for a mermaid page's diagrams before `ready`: they change the
+        // page's layout, so they're drawn before scrolling and marking changes (#117).
+        displayer.display(
+            page, baseURL: baseURL,
+            loaded: { [weak self] isFirstPage in
+                guard let self, isFirstPage else {
+                    return
                 }
-                // Diagrams change the page's layout: draw them before scrolling and marking
-                // changes (#117). Pages without mermaid blocks don't wait.
-                if page.hasMermaidBlocks {
-                    await coordinator.pendingDiagramRender?.value
+                isWaitingForFirstPage = false
+                updateRenderProgress()
+            },
+            ready: { [weak self] isFirstPage in
+                guard let self else {
+                    return
                 }
                 await scrollToPendingFragment()
                 await scrollToPendingSourceLine()
@@ -262,42 +259,16 @@ final class DocumentWindowController: NSWindowController {
                     // Off the first paint's critical path (#58).
                     await fillOutlineAfterFirstPaint()
                 }
-            } catch {
-                // A newer load cancelled this one, or the web content process exited (handled
-                // by `webContentProcessDidTerminate()`); nothing else to show.
-            }
-        }
-    }
-
-    /// Puts `page` in the web view: swapped into the loaded page in place when the base URL and
-    /// CSP are unchanged, else loaded (keeping the reading position of a page already shown).
-    private func loadOrSwap(_ page: RenderedPage, baseURL: URL?) async throws {
-        if coordinator.hasLoadedPage, baseURL == loadedBaseURL,
-            page.contentSecurityPolicy == loadedContentSecurityPolicy
-        {
-            try await coordinator.updateContent(with: page, baseURL: baseURL)
-        } else if coordinator.hasLoadedPage {
-            let position = try? await coordinator.readingPosition()
-            try await coordinator.load(page, baseURL: baseURL)
-            if let position {
-                try await coordinator.restore(position)
-            }
-        } else {
-            try await coordinator.load(page, baseURL: baseURL)
-            LaunchTiming.mark("pageLoaded")
-        }
-        loadedBaseURL = baseURL
-        loadedContentSecurityPolicy = page.contentSecurityPolicy
+            })
     }
 
     /// The web content process exited (crash, or the system reclaimed it): load the page again
     /// at the last reported reading position (the page that knew it is gone). Once per content
     /// change, so a page that crashes WebKit can't loop.
     private func webContentProcessDidTerminate() {
-        guard canRecoverFromCrash else {
+        guard displayer.shouldRecoverFromCrash() else {
             return
         }
-        canRecoverFromCrash = false
         if pendingSourceLine == nil {
             pendingSourceLine = lastSourceLine
         }
@@ -310,3 +281,8 @@ final class DocumentWindowController: NSWindowController {
         markdownDocument?.content?.page.title ?? displayName
     }
 }
+
+/// The window displays its document: `MarkdownDocument` tells it of each content and render
+/// activity change (`documentContentDidChange()`, `renderActivityDidChange()` in
+/// `+RenderProgress.swift`).
+extension DocumentWindowController: DocumentContentObserver {}
