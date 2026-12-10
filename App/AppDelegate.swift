@@ -25,6 +25,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private(set) var quickLookPublisher: QuickLookConfigurationPublisher?
     /// The Settings window, created the first time it is shown and reused after.
     private var settingsWindowController: SettingsWindowController?
+    /// Where `peep rex view` panes connect (M8); nil while hosting unit tests.
+    private(set) var paneServer: PaneServer?
+    /// Whether this launch is only to serve a pane (`-PeepPaneLaunch YES`,
+    /// `PaneConversation.launchArguments`): the launch shows no Open panel. Used up by the
+    /// first `applicationShouldOpenUntitledFile(_:)`, so a later click on the Dock icon still
+    /// shows it.
+    private var isPaneLaunch = UserDefaults.standard.bool(forKey: "PeepPaneLaunch")
 
     init(appearanceSettings: AppearanceSettings = .shared, updater: (any SoftwareUpdating)? = nil) {
         self.appearanceSettings = appearanceSettings
@@ -79,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // launch); an inactive updater does nothing.
         updater.start()
         startQuickLookPublisher()
+        startPaneServer()
         openUITestDocuments(UITestHooks.documentsToOpen[...])
     }
 
@@ -94,6 +102,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             themeSettings: .shared, markdownSettings: .shared, themesFolder: customThemes?.folder, store: store)
         publisher.start()
         quickLookPublisher = publisher
+    }
+
+    /// Rex panes' socket (`PaneServer`): not while hosting unit tests, which start their own.
+    private func startPaneServer() {
+        guard !Self.isHostingUnitTests else {
+            return
+        }
+        let server = PaneServer.forThisApp()
+        do {
+            try server.start()
+            paneServer = server
+        } catch {
+            NSLog("peep: Rex panes are unavailable: %@", String(describing: error))
+        }
     }
 
     /// Opens the UI test's documents one after another, so a repeated path finds the first open.
@@ -132,7 +154,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// panel instead (#22). Opening files (Finder, Dock drop, `peep FILE`) and restoring windows
     /// skip this, as AppKit only asks when nothing else opened.
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        !Self.isHostingUnitTests && !UITestHooks.isUITesting
+        if isPaneLaunch {
+            isPaneLaunch = false
+            return false
+        }
+        return !Self.isHostingUnitTests && !UITestHooks.isUITesting
     }
 
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
@@ -143,6 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Quitting ends every `peep --wait` (#69); windows don't close one by one on quit.
     func applicationWillTerminate(_ notification: Notification) {
         documentOpener.waits.notifyAll()
+        paneServer?.stop()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

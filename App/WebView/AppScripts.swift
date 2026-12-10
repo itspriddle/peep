@@ -18,6 +18,12 @@ enum AppScripts {
             source: source(named: name), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world)
     }
 
+    /// Scripts installed in a Rex pane's web view (M8): all but the diagram controls, which a
+    /// pane can't use.
+    static let paneUserScripts: [WKUserScript] = bundledScriptNames.filter { $0 != "DiagramControls" }.map {
+        WKUserScript(source: source(named: $0), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world)
+    }
+
     /// Bundled scripts to install, by file name (without `.js`), in order.
     private static let bundledScriptNames = [
         "DocumentBridge", "LinkHover", "ScrollPosition", "FindInPage", "ContextMenuLink", "CollapsibleSections",

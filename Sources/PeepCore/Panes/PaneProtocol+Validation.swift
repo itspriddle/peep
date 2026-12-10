@@ -120,7 +120,7 @@ private enum Check {
 
     static func command(_ command: PaneCommand) throws {
         switch command {
-        case .popOut(let top):
+        case .popOut(let top), .scrolled(let top):
             try range(top, 0...PaneLimits.maximumPagePixels, "top")
         case .find(let query):
             try text(query, limit: PaneLimits.maximumFindQuery, "find")

@@ -20,7 +20,7 @@ struct PaneProtocolTests {
         .click(PanePoint(generation: 3, left: 100, top: 1120)),
         .command(.back), .command(.forward), .command(.zoomIn), .command(.zoomOut), .command(.zoomReset),
         .command(.popOut(top: 4096)), .command(.find("needle")), .command(.findNext), .command(.findPrevious),
-        .command(.endFind),
+        .command(.endFind), .command(.scrolled(top: 2048)),
         .queryState,
         .document(
             PaneDocument(
@@ -102,6 +102,7 @@ struct PaneProtocolTests {
             ("negative top", .requestTiles(PaneTileRequest(generation: 1, top: -1, bottom: 10))),
             ("bottom above top", .requestTiles(PaneTileRequest(generation: 1, top: 10, bottom: 5))),
             ("huge top", .requestTiles(PaneTileRequest(generation: 1, top: Int.max, bottom: Int.max))),
+            ("negative scroll", .command(.scrolled(top: -1))),
             ("negative generation", .click(PanePoint(generation: -1, left: 0, top: 0))),
             ("long query", .command(.find(String(repeating: "x", count: PaneLimits.maximumFindQuery + 1)))),
             ("shm without slash", tile { $0.sharedMemoryName = "peep1" }),

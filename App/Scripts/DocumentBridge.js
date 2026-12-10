@@ -291,6 +291,70 @@
     return candidates.length;
   }
 
+  // Rex panes (M8): the page is drawn as tiles by page rectangle, so a pane's web view stays
+  // scrolled to the top and scrolls only to read a position. Values are CSS pixels of the page.
+
+  // The page's height.
+  function pageHeight() {
+    return document.documentElement.scrollHeight;
+  }
+
+  // Scrolls to `top` and returns where the view ended up (a page shorter than `top` stops
+  // early).
+  function scrollToTop(top) {
+    window.scrollTo(0, Math.max(0, top));
+    return window.scrollY;
+  }
+
+  // Returns the view's top and scrolls back to the top of the page.
+  function takeScrollTop() {
+    const top = window.scrollY;
+    window.scrollTo(0, 0);
+    return top;
+  }
+
+  // The most link boxes `linkBoxes` returns (PaneLimits.maximumLinksPerTile).
+  const LINK_BOX_LIMIT = 4096;
+
+  // Each link's boxes (one per line it wraps onto) that overlap the page rows `top..<bottom`,
+  // in page coordinates, with the resolved URL. Links in folded sections have no boxes.
+  function linkBoxes(top, bottom) {
+    const boxes = [];
+    for (const link of document.querySelectorAll("a[href]")) {
+      for (const rect of link.getClientRects()) {
+        const boxTop = rect.top + window.scrollY;
+        if (rect.width <= 0 || rect.height <= 0 || boxTop >= bottom || boxTop + rect.height <= top) {
+          continue;
+        }
+        boxes.push({
+          left: rect.left + window.scrollX,
+          top: boxTop,
+          width: rect.width,
+          height: rect.height,
+          href: link.href,
+        });
+        if (boxes.length >= LINK_BOX_LIMIT) {
+          return boxes;
+        }
+      }
+    }
+    return boxes;
+  }
+
+  // The resolved URL of the link at a page point, or null.
+  function linkAt(x, y) {
+    for (const link of document.querySelectorAll("a[href]")) {
+      for (const rect of link.getClientRects()) {
+        const boxLeft = rect.left + window.scrollX;
+        const boxTop = rect.top + window.scrollY;
+        if (x >= boxLeft && x < boxLeft + rect.width && y >= boxTop && y < boxTop + rect.height) {
+          return link.href;
+        }
+      }
+    }
+    return null;
+  }
+
   globalThis.peep = Object.freeze({
     currentSourceLine,
     sectionSourceLine,
@@ -302,5 +366,10 @@
     updateContent,
     replaceStyle,
     preloadPictureSources,
+    pageHeight,
+    scrollToTop,
+    takeScrollTop,
+    linkBoxes,
+    linkAt,
   });
 })();
