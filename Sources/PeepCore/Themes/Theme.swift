@@ -108,12 +108,23 @@ public struct ThemeColor: Sendable, Equatable {
     /// white and black have equal contrast on it. The app draws its own controls over a theme
     /// background (the render progress indicator, #58) in the matching appearance.
     public var isDark: Bool {
+        relativeLuminance < 0.179
+    }
+
+    /// WCAG relative luminance, 0 (black) to 1 (white).
+    var relativeLuminance: Double {
         func linear(_ component: UInt8) -> Double {
             let value = Double(component) / 255
             return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
         }
-        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
-        return luminance < 0.179
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
+
+    /// WCAG contrast ratio with `other`, 1 to 21.
+    func contrastRatio(with other: ThemeColor) -> Double {
+        let high = max(relativeLuminance, other.relativeLuminance)
+        let low = min(relativeLuminance, other.relativeLuminance)
+        return (high + 0.05) / (low + 0.05)
     }
 
     /// A thin border drawn on this background: a little darker on a light background, a little

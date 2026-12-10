@@ -97,6 +97,10 @@ lock the build database.
     gets; `!important` there means protected from themes), and `ThemeLayer` (cascade layers
     `peep-base` → `peep-theme` → `peep-user`, one `<style id>` each). Bundled themes are
     `extension Theme { static let … }` files here.
+    `TerminalTheme` (M8, #131): `TerminalPalette` (a terminal's fg, bg, 16 ANSI colors; Codable
+    as `#rrggbb` only) and `Theme.terminal(_:)`, the GitHub CSS with its color variables set
+    from the palette in one appearance (ANSI colors under 3:1 contrast moved toward white or
+    black), id `terminal`, never registered; for Rex panes.
     `Themes/Custom/`: custom theme files (#35): `CustomTheme` (header, id), `CustomThemeCSS` (the
     safety check; `CustomThemeCSSScanner` tokenizes), `CustomThemeFolder` (reading the folder).
   - `LocalResources/`: the app's `peep-doc://<token>/<path>` URLs (`DocumentURLScheme`), the
@@ -133,6 +137,12 @@ lock the build database.
     the code block and only the app's viewer draws it.
     `DiagramWindowPage` is the page of the app's diagram window (one SVG over the theme,
     `ContentSecurityPolicy.diagramWindow`).
+  - `Terminal/`: `TerminalColorReply` (M8): a terminal's OSC 10/11/4 color replies and
+    `CSI ?997;1/2n` appearance reports picked out of untrusted input, colors only as `rgb:`.
+  - `Panes/`: `PaneProtocol` (M8), the messages between `peep rex view` and the app:
+    `PaneMessage` (Codable enum), `PaneFrame` / `PaneFrameReader` (4-byte big-endian length +
+    JSON, 1 MB cap checked before buffering), `PaneLimits`, and `validate()`, which both sides
+    run on every message (absolute paths, pixel bounds, shm names ≤ 31 chars).
   - `AppOpening/`: what the CLI and the app agree on (M5; untrusted on the app's side).
     `AppOpenEvent` builds and reads the Open Documents event and its parameters
     (`AppOpenParameters`: `PepT` theme, `PepW` wait token in `+Wait`, with the
