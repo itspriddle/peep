@@ -95,6 +95,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         keepOnScreen()
     }
 
+    /// An animated pane change sets each step's frame from its own start and end, so a later
+    /// step can put back the bottom `keepOnScreen()` just moved; when that step only moves the
+    /// window (its size already final), no resize follows to move it up again (#139, seen on
+    /// macOS 26). Not while a mouse button is down: the reader dragging the window keeps it
+    /// where they put it.
+    func windowDidMove(_ notification: Notification) {
+        guard NSEvent.pressedMouseButtons == 0 else {
+            return
+        }
+        keepOnScreen()
+    }
+
     /// The outline preference and the default viewer post no change notifications; read them
     /// again whenever the reader comes back to the window.
     func windowDidBecomeKey(_ notification: Notification) {

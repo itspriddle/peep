@@ -100,11 +100,16 @@ class DocumentWindowTestCase {
         return (document, controller)
     }
 
-    func until(_ what: String, timeout: Duration = .seconds(10), _ condition: () async throws -> Bool) async throws {
+    /// Polls `condition` every 10 ms until it holds, recording an issue at the caller's line if
+    /// `timeout` passes first.
+    func until(
+        _ what: String, timeout: Duration = .seconds(10), sourceLocation: SourceLocation = #_sourceLocation,
+        _ condition: () async throws -> Bool
+    ) async throws {
         let deadline = ContinuousClock.now + timeout
         while try await !condition() {
             guard ContinuousClock.now < deadline else {
-                Issue.record("timed out waiting for \(what)")
+                Issue.record("timed out waiting for \(what)", sourceLocation: sourceLocation)
                 return
             }
             try await Task.sleep(for: .milliseconds(10))

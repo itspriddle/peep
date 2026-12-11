@@ -74,7 +74,11 @@ final class PrintThemeTests: DocumentWindowTestCase {
         #expect(try await showsDarkPicture(controller) == isDark, "the screen shows the \(appearance.rawValue) image")
         let pdf = try await printToPDF(document, in: controller, named: "\(themeID)-\(appearance.rawValue).pdf")
         let page = try #require(pdf.page(at: 0))
-        #expect(try await showsDarkPicture(controller) == isDark, "printing doesn't change the screen's image")
+        // Printing shows the light source; WebKit picks the screen's source again on its own time
+        // after the print ends (#139), so wait for it rather than read it once.
+        try await until("printing doesn't change the screen's image: it goes back to \(appearance.rawValue)") {
+            try await showsDarkPicture(controller) == isDark
+        }
         return (Printed(pdf: pdf, page: page, raster: try PrintedPage(page)), controller)
     }
 

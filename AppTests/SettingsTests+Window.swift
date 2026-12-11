@@ -57,6 +57,24 @@ extension SettingsTests {
         let shortHeight = window.frame.height
         tabs.selectedTabViewItemIndex = 0
         try await until("the General pane's height") { window.frame.height > shortHeight }
+        // Above the Dock, unless the pane is taller than the visible frame: then top-aligned.
+        try await until("moved above the Dock") {
+            window.frame.minY >= min(visible.minY, visible.maxY - window.frame.height)
+        }
+        #expect(window.frame.maxY <= visible.maxY)
+    }
+
+    @Test("a pane animation's last step that only moves the window below the Dock is moved back up")
+    func moveOnlyStepStaysOnScreen() async throws {
+        let controller = SettingsWindowController(model: model(), savesFrame: false)
+        defer { controller.close() }
+        let window = try #require(controller.window)
+        controller.show()
+        let visible = try #require(window.screen?.visibleFrame)
+        try #require(window.frame.height < visible.height, "the pane fits the screen")
+        // What the step does: the final size, at the origin computed before the window moved up.
+        window.setFrame(
+            NSRect(origin: NSPoint(x: window.frame.minX, y: visible.minY - 40), size: window.frame.size), display: true)
         try await until("moved above the Dock") { window.frame.minY >= visible.minY }
         #expect(window.frame.maxY <= visible.maxY)
     }

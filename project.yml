@@ -166,9 +166,13 @@ targets:
           helper="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers/peep"
           resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
           mkdir -p "$resources/completions"
-          "$helper" --generate-completion-script zsh > "$resources/completions/_peep"
-          "$helper" --generate-completion-script bash > "$resources/completions/peep.bash"
-          "$helper" --generate-completion-script fish > "$resources/completions/peep.fish"
+          # Written whole (temp file, then rename): a test or another build reading the bundle
+          # never sees an empty or partial file (#139).
+          for shell_file in zsh:_peep bash:peep.bash fish:peep.fish; do
+            file="$resources/completions/${shell_file#*:}"
+            "$helper" --generate-completion-script "${shell_file%%:*}" > "$file.tmp.$$"
+            mv -f "$file.tmp.$$" "$file"
+          done
           page="$SRCROOT/build/cli-docs/man/man1/peep.1"
           if [ -f "$page" ]; then
             mkdir -p "$resources/man/man1"

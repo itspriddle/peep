@@ -234,14 +234,19 @@ final class WebViewCoordinator: NSObject {
     ///
     /// Swaps run one at a time and the check repeats after each: a switch away and straight back
     /// (A to B to A) while the swap to B is in flight must still end on A, though `loadedTheme`
-    /// says A until that swap lands.
+    /// says A until that swap lands. So a swap in flight is waited out before the check, never
+    /// after: otherwise the swap back to A would return at once, with B still on its way in, and
+    /// `pendingThemeSwap` would say done before the page showed A.
     private func swapThemeIfNeeded() async throws {
-        while hasLoadedPage, let loadedTheme, loadedTheme != theme {
+        while hasLoadedPage {
             if let inFlight = themeScriptInFlight {
                 // Done means `loadedTheme` and `themeScriptInFlight` are already updated (the
-                // task does both before it returns), so the check above sees the result.
+                // task does both before it returns), so the check below sees the result.
                 _ = try? await inFlight.value
                 continue
+            }
+            guard let loadedTheme, loadedTheme != theme else {
+                return
             }
             let task = startThemeScript(theme)
             // A page without a theme element, or a new load started (it swaps in its own).
