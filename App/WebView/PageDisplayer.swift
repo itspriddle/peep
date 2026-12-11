@@ -25,19 +25,21 @@ final class PageDisplayer {
     /// Shows `page`. Display tasks run one at a time, in order; one that a newer one superseded
     /// before it started is skipped. Once the page is in, `loaded` is called with whether it was
     /// the first page; then, after a mermaid page's diagrams are drawn (they change its layout,
-    /// #117), `ready`. Neither is called when the load fails (cancelled by a newer one, or the
-    /// web content process exited).
+    /// #117), `ready`. Neither is called when the display is skipped or the load fails
+    /// (cancelled by a newer one, or the web content process exited); `failed` is, then.
     func display(
         _ page: RenderedPage,
         baseURL: URL?,
         loaded: @escaping @MainActor (_ isFirstPage: Bool) -> Void,
-        ready: @escaping @MainActor (_ isFirstPage: Bool) async -> Void
+        ready: @escaping @MainActor (_ isFirstPage: Bool) async -> Void,
+        failed: (@MainActor () -> Void)? = nil
     ) {
         let previous = displayTask
         previous?.cancel()
         displayTask = Task { [weak self] in
             await previous?.value
             guard !Task.isCancelled, let self else {
+                failed?()
                 return
             }
             do {
@@ -45,6 +47,7 @@ final class PageDisplayer {
             } catch {
                 // A newer load cancelled this one, or the web content process exited (see
                 // `shouldRecoverFromCrash()`); nothing else to show.
+                failed?()
                 return
             }
             let isFirstPage = !hasShownPage

@@ -22,9 +22,12 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
     ],
     targets: [
+        // System calls Swift can't import (variadic `shm_open`), for PeepCore's `SharedMemory`.
+        .target(name: "CPeepSystem"),
         .target(
             name: "PeepCore",
             dependencies: [
+                "CPeepSystem",
                 .product(name: "cmark-gfm", package: "swift-cmark"),
                 .product(name: "cmark-gfm-extensions", package: "swift-cmark"),
                 .product(name: "Yams", package: "Yams"),

@@ -123,6 +123,10 @@ public enum PaneCommand: Sendable, Equatable, Codable {
     case findNext
     case findPrevious
     case endFind
+    /// The client scrolled: its view's top is now page pixel row `top`. Clients send it after
+    /// scrolling settles, so a live reload keeps the reading position and find searches from
+    /// it; the app sends no `document` for it.
+    case scrolled(top: Int)
 }
 
 public struct PaneDocument: Sendable, Equatable, Codable {

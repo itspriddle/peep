@@ -142,7 +142,9 @@ lock the build database.
   - `Panes/`: `PaneProtocol` (M8), the messages between `peep rex view` and the app:
     `PaneMessage` (Codable enum), `PaneFrame` / `PaneFrameReader` (4-byte big-endian length +
     JSON, 1 MB cap checked before buffering), `PaneLimits`, and `validate()`, which both sides
-    run on every message (absolute paths, pixel bounds, shm names ≤ 31 chars).
+    run on every message (absolute paths, pixel bounds, shm names ≤ 31 chars). The client
+    sends `scrolled(top:)` once its scrolling settles. `SharedMemory` (POSIX shm: create,
+    read, unlink) calls `shm_open`, which is variadic, through the `CPeepSystem` C target.
   - `AppOpening/`: what the CLI and the app agree on (M5; untrusted on the app's side).
     `AppOpenEvent` builds and reads the Open Documents event and its parameters
     (`AppOpenParameters`: `PepT` theme, `PepW` wait token in `+Wait`, with the
@@ -195,6 +197,22 @@ lock the build database.
     where UI tests can't click them. General and Markdown have no room to grow, so new
     settings go in another pane. A taller pane grows the window down from its top;
     `keepOnScreen()` moves it back above the Dock.
+  - `Panes/` (M8, #132): Peep.app renders documents for Rex panes. `PaneServer` (the Unix
+    socket at `PaneConversation.socketURL`, folder 0700, socket 0600, `getpeereid` same-user
+    check; started by `AppDelegate`, never while hosting unit tests, whose tests start one on a
+    temp path), `PaneConnection` (DispatchIO, a `PaneFrameReader`, closes on any protocol
+    error), `PaneSession` (one pane: an unregistered `MarkdownDocument` with live reload, as a
+    `DocumentContentObserver`; history, links, find, zoom, pop out; every page step queued in
+    order, each re-render a new `document` generation), `PaneRenderer` (a `WebViewCoordinator`
+    in a never-shown window, `WebViewConfiguration.make(isPane: true)` without diagram
+    controls; tiles are `webView.pdf(configuration:)` of a page rect rasterized off the main
+    actor to RGBA at the pane's pixel width; the page stays scrolled to the top, positions are
+    read by scrolling there and back; never wait for animation frames offscreen), and
+    `PaneTileStore` (shm `/peep<pid>-<n>`, unlinked after 30 s untaken and when the pane ends).
+    Theme: the client's `themeID`, else `Theme.terminal` from its palette, else the default;
+    the document's `peep.theme` doesn't apply. `-PeepPaneLaunch YES` skips the launch Open
+    panel once. The page side is `DocumentBridge.js`' pane functions
+    (`WebViewCoordinator+Pane`).
   - `QuickLook/`: `QuickLookConfigurationPublisher` writes `QuickLookConfiguration` to the App
     Group's defaults on launch and on each `ThemeSettings` / `MarkdownSettings` change (custom
     theme files included); off under tests and without a team (`PEEP_APP_GROUP` in
