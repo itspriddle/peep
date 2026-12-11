@@ -14,13 +14,13 @@ struct PaneViewerTests {
         PaneViewer(file: "/docs/README.md", opener: "block:1", themeID: theme, geometry: Self.geometry, scale: 2)
     }
 
-    private func replies(_ viewer: inout PaneViewer, _ text: String) -> PaneViewer.Output {
+    func replies(_ viewer: inout PaneViewer, _ text: String) -> PaneViewer.Output {
         var parser = TerminalInputParser()
         return viewer.receive(parser.read(Array(text.utf8)), pending: false, now: 1)
     }
 
     /// A viewer showing a page of `height` pixels, generation 1.
-    private func showing(height: Int = 10_000) -> (PaneViewer, PaneViewer.Output) {
+    func showing(height: Int = 10_000) -> (PaneViewer, PaneViewer.Output) {
         var viewer = viewer()
         _ = viewer.start(now: 0)
         _ = replies(&viewer, "\u{1B}]10;rgb:ff/ff/ff\u{1B}\\\u{1B}]11;rgb:00/00/00\u{1B}\\\u{1B}[?62c")
@@ -32,7 +32,7 @@ struct PaneViewerTests {
         return (viewer, output)
     }
 
-    private func tile(_ index: Int, generation: Int = 1, links: [PaneLink] = []) -> PaneMessage {
+    func tile(_ index: Int, generation: Int = 1, links: [PaneLink] = []) -> PaneMessage {
         .tile(
             PaneTile(
                 generation: generation, top: index * Self.tile, width: 784, height: Self.tile,
@@ -238,5 +238,56 @@ struct PaneViewerTests {
     func graphicsError() {
         var (viewer, _) = showing()
         #expect(replies(&viewer, "\u{1B}_Gi=5;ENOENT:gone\u{1B}\\").terminal.contains("Graphics error: ENOENT:gone"))
+        #expect(replies(&viewer, "\u{1B}_Gi=5;EINVAL: invalid data\u{1B}\\").terminal.contains("EINVAL"))
+    }
+}
+
+extension PaneViewerTests {
+    @Test("a tile the terminal dropped for room is asked for again, without an error")
+    func droppedTile() {
+        var (viewer, _) = showing()
+        _ = viewer.receive(tile(0))
+        _ = viewer.receive(tile(1))
+        let imageID = try? #require(viewer.tiles[0]?.imageID)
+        let output = replies(&viewer, "\u{1B}_Gi=\(imageID ?? 0),p=1;ENOENT: image not found\u{1B}\\")
+        #expect(!output.terminal.contains("Graphics error"))
+        #expect(viewer.tiles[0] == nil)
+        #expect(output.messages == [.requestTiles(PaneTileRequest(generation: 1, top: 0, bottom: Self.tile))])
+        #expect(viewer.statusMessage == nil)
+    }
+
+    @Test("a tile freed for being far away is asked for again when it comes back into view")
+    func farTileReturns() {
+        var (viewer, _) = showing(height: 20 * Self.tile)
+        _ = viewer.receive(tile(0))
+        _ = viewer.receive(tile(1))
+        var output = PaneViewer.Output()
+        viewer.scroll(to: 15 * Self.tile, into: &output)
+        #expect(viewer.tiles[0] == nil)
+        output = PaneViewer.Output()
+        viewer.scroll(to: 0, into: &output)
+        #expect(output.messages.contains(.requestTiles(PaneTileRequest(generation: 1, top: 0, bottom: Self.tile))))
+    }
+
+    @Test("tells the app where the view is once scrolling settles, so reloads keep the place")
+    func scrollReport() {
+        var (viewer, _) = showing()
+        var parser = TerminalInputParser()
+        _ = viewer.receive(parser.read(Array("jjj".utf8)), pending: false, now: 2)
+        #expect(viewer.deadlines.scroll == 2 + PaneViewer.scrollReportDelay)
+        _ = viewer.receive(parser.read(Array("j".utf8)), pending: false, now: 2.1)
+        #expect(viewer.tick(now: 2.2, parser: &parser).messages.isEmpty)
+        #expect(viewer.tick(now: 2.3, parser: &parser).messages == [.command(.scrolled(top: 4 * 66))])
+        #expect(viewer.deadlines.scroll == nil)
+        _ = viewer.receive(parser.read(Array("jk".utf8)), pending: false, now: 3)
+        #expect(viewer.tick(now: 4, parser: &parser).messages.isEmpty, "back where the app knows")
+        _ = viewer.receive(parser.read(Array("j".utf8)), pending: false, now: 5)
+        _ = viewer.receive(
+            .document(
+                PaneDocument(
+                    generation: 2, pixelWidth: 784, pixelHeight: 10_000, file: "/docs/README.md", title: "", top: 500)
+            ))
+        #expect(viewer.top == 500)
+        #expect(viewer.tick(now: 6, parser: &parser).messages.isEmpty, "the app's own top needs no report")
     }
 }

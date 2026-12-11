@@ -61,6 +61,7 @@ struct PaneViewer {
     static let resizeDelay = 0.08
     static let queryTimeout = 0.5
     static let escapeTimeout = 0.05
+    static let scrollReportDelay = 0.25
     /// Tiles kept beyond the ones on screen, each way.
     static let keptTiles = 4
     static let prefetchedTiles = 1
@@ -75,15 +76,17 @@ struct PaneViewer {
     private(set) var document: PaneDocument?
     /// The page pixel row at the top of the viewport.
     var top = 0
+    /// The top the app knows: the last `document`'s, or the last `scrolled` sent.
+    var reportedTop = 0
     var tiles: [Int: Tile] = [:]
     var requested: Set<Int> = []
-    private var nextImageID: UInt32
+    var nextImageID: UInt32
     private var replies: [TerminalColorReply] = []
     private var isDark = true
     private var palette: TerminalPalette?
     /// Re-querying the terminal's colors (`r`, or an appearance change) after the first time.
     private var requerying = false
-    private(set) var deadlines = Deadlines()
+    var deadlines = Deadlines()
     var press: (left: Int, top: Int)?
     var hoveredURL: String?
     var statusMessage: String?
@@ -95,8 +98,10 @@ struct PaneViewer {
         var query: Double?
         var resize: Double?
         var escape: Double?
+        /// When to tell the app where the view is (`scrolled`), once scrolling settles.
+        var scroll: Double?
 
-        var next: Double? { [query, resize, escape].compactMap(\.self).min() }
+        var next: Double? { [query, resize, escape, scroll].compactMap(\.self).min() }
     }
 
     init(
@@ -172,6 +177,9 @@ struct PaneViewer {
                 output.messages.append(.resize(paneSize))
             }
         }
+        if let scroll = deadlines.scroll, now >= scroll {
+            reportScroll(into: &output)
+        }
         if let escape = deadlines.escape, now >= escape {
             deadlines.escape = nil
             for event in parser.flush() {
@@ -191,6 +199,7 @@ struct PaneViewer {
             }
         }
         deadlines.escape = pending ? now + Self.escapeTimeout : nil
+        scheduleScrollReport(now: now)
         return output
     }
 
@@ -215,11 +224,8 @@ struct PaneViewer {
         case .resize(let rows, let columns, let pixelHeight, let pixelWidth):
             resize(Geometry(rows: rows, columns: columns, pixelWidth: pixelWidth, pixelHeight: pixelHeight), now: now)
             output.terminal += "\u{1B}[2J" + redraw(forced: true)
-        case .graphics(_, let message):
-            if message != "OK" {
-                statusMessage = "Graphics error: \(message)"
-                output.terminal += statusLine()
-            }
+        case .graphics(let imageID, let message):
+            graphicsReply(imageID: imageID, message: message, into: &output)
         case .key(let key):
             self.key(key, now: now, into: &output)
         case .mouse(let mouse):
@@ -257,6 +263,8 @@ struct PaneViewer {
             phase = .showing
             requested.removeAll()
             top = clamped(document.top)
+            reportedTop = top
+            deadlines.scroll = nil
             if isFirst {
                 output.terminal += "\u{1B}[2J"
             }
@@ -268,23 +276,7 @@ struct PaneViewer {
             output.terminal += redraw(forced: true)
             output.messages += requests()
         case .tile(let tile):
-            guard let document, tile.generation == document.generation,
-                tile.top % PaneConversation.tileHeight == 0
-            else {
-                output.unlink.append(tile.sharedMemoryName)
-                break
-            }
-            let index = tile.top / PaneConversation.tileHeight
-            let imageID = nextImageID
-            nextImageID = nextImageID == UInt32.max ? 1 << 24 : nextImageID + 1
-            output.terminal += KittyGraphics.transmit(
-                imageID: imageID, width: tile.width, height: tile.height, sharedMemoryName: tile.sharedMemoryName)
-            if let old = tiles[index] {
-                output.terminal += KittyGraphics.delete(imageID: old.imageID)
-            }
-            tiles[index] = Tile(
-                imageID: imageID, generation: tile.generation, height: tile.height, links: tile.links, placement: nil)
-            output.terminal += redraw(forced: false)
+            show(tile, into: &output)
         case .status(let text):
             statusMessage = text
             output.terminal += statusLine()
