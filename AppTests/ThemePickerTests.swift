@@ -134,14 +134,15 @@ final class ThemePickerTests: DocumentWindowTestCase {
         let coordinator = controller.coordinator
         for round in 0..<5 {
             // The swap to serif starts (its script is in flight), then the pick goes back to the
-            // theme the page still holds: the page must not keep serif.
+            // theme the page still holds: the page must not keep serif, and the swap back isn't
+            // done until the page shows github again (#139: it returned while serif was in flight).
             controller.setTheme(id: "serif")
             await Task.yield()
             controller.setTheme(id: "github")
             await coordinator.pendingThemeSwap?.value
-            try await until("round \(round) shows github", timeout: .seconds(5)) {
-                try await pageThemeCSS(in: controller) == Theme.github.layerCSS.trimmingCharacters(in: .newlines)
-            }
+            #expect(
+                try await pageThemeCSS(in: controller) == Theme.github.layerCSS.trimmingCharacters(in: .newlines),
+                "round \(round)")
             #expect(coordinator.loadedTheme == .github, "round \(round)")
         }
     }
