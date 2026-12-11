@@ -75,6 +75,16 @@ struct PreprocessorFixtures: ~Copyable {
         return []
     }
 
+    /// The pids in `path` now, or none if no run got as far as writing them (a run the
+    /// runner killed first). Read once: for after every run has finished, when nothing more
+    /// will be written. The fixtures write the file whole (temp file, then rename).
+    static func writtenPIDs(in path: String) -> [pid_t] {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
+            return []
+        }
+        return text.split(whereSeparator: \.isWhitespace).compactMap { pid_t($0) }
+    }
+
     /// Whether every process in group `group` (the script's pid) and `pids` is gone, waiting
     /// up to 2 s for launchd to reap orphans the runner killed.
     static func processesGone(group: pid_t, pids: [pid_t]) async throws -> Bool {

@@ -74,8 +74,13 @@ extension CustomPreprocessorTests {
             ("close-stdout", []), ("trickle", []), ("stderr-flood", []), ("ignore-stdin", []), ("upcase", []),
         ]
         let pidLog = fixtures.pidFile()
+        // Longer than the short limits: 39 scripts start at once, each fed 1 MB, beside other
+        // suites, and a script killed before writing its pid file leaves nothing to check
+        // (#139). Other tests cover the timeout itself.
+        var limits = PreprocessorFixtures.shortLimits
+        limits.timeout = .seconds(2)
         let preprocessors = try runs.map {
-            try fixtures.preprocessor($0.0, arguments: $0.1, recordingPIDsTo: pidLog)
+            try fixtures.preprocessor($0.0, arguments: $0.1, recordingPIDsTo: pidLog, limits: limits)
         }
         let input = Data(repeating: UInt8(ascii: "a"), count: 1024 * 1024)
         await withTaskGroup(of: Void.self) { group in
@@ -87,9 +92,12 @@ extension CustomPreprocessorTests {
         }
         #expect(PreprocessorDescriptors.openCount == 0)
         for pidFile in pidFiles {
-            // Each fixture appends nothing: the last run's pids are in the file.
-            let pids = try await PreprocessorFixtures.pids(in: pidFile)
-            let group = try #require(pids.first)
+            // Each fixture appends nothing: the last run's pids are in the file. Every run has
+            // ended, so the file is complete; none means no run got that far, like the pid log.
+            let pids = PreprocessorFixtures.writtenPIDs(in: pidFile)
+            guard let group = pids.first else {
+                continue
+            }
             #expect(try await PreprocessorFixtures.processesGone(group: group, pids: pids))
         }
         // The runner reaps each script: none of this test's runs is still a child (zombies
