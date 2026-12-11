@@ -28,7 +28,8 @@ extension PaneSession {
             find = nil
             return
         }
-        find = PaneFindState(query: query, count: matches.count, index: matches.first, isLimited: matches.isLimited)
+        find = PaneFindState(
+            query: query, matchCount: matches.count, index: matches.first, isLimited: matches.isLimited)
         if !matches.isEmpty {
             try? await coordinator.selectMatch(at: matches.first, reveal: true)
         }
@@ -38,7 +39,7 @@ extension PaneSession {
         guard let renderer, let current = find, !current.isEmpty else {
             return
         }
-        let index = (current.index + offset + current.count) % current.count
+        let index = (current.index + offset + current.matchCount) % current.matchCount
         find?.index = index
         try? await renderer.scroll(toPixel: reportedTop)
         try? await renderer.coordinator.selectMatch(at: index, reveal: true)
@@ -65,17 +66,19 @@ extension PaneSession {
             send(.status("No matches for “\(Self.clipped(find.query))”"))
             return
         }
-        send(.status("\(find.index + 1) of \(find.count)\(find.isLimited ? "+" : "")"))
+        send(.status("\(find.index + 1) of \(find.matchCount)\(find.isLimited ? "+" : "")"))
     }
 }
 
 /// A pane's search: the query, how many matches, which is selected.
 struct PaneFindState {
     var query: String
-    var count: Int
+    /// How many matches (not `count`: SwiftLint's `empty_count` fix would turn `isEmpty`'s
+    /// `count == 0` into a call to itself).
+    var matchCount: Int
     var index: Int
     var isLimited: Bool
 
     /// Whether nothing matched.
-    var isEmpty: Bool { isEmpty }
+    var isEmpty: Bool { matchCount == 0 }
 }
