@@ -1,0 +1,23 @@
+---
+import { getEntry, render } from "astro:content";
+import Base from "../layouts/Base.astro";
+
+// docs/REX.md, rendered as is (src/content.config.ts). Its first heading is the title.
+const entry = await getEntry("docs", "rex");
+if (entry === undefined) {
+    throw new Error("docs/REX.md is missing from the docs collection");
+}
+const { Content, headings } = await render(entry);
+const heading = headings.find((candidate) => candidate.depth === 1)?.text ?? "Rex panes";
+---
+
+<Base
+    title={`${heading} · Peep`}
+    description="Peep's rendered Markdown in a Rex terminal pane: peep rex view, keys, opening clicks from Rex in panes, setup, doctor, and troubleshooting."
+>
+    <main class="border-t border-mist py-12 dark:border-white/10">
+        <article class="doc prose max-w-[48rem] prose-neutral dark:prose-invert">
+            <Content />
+        </article>
+    </main>
+</Base>

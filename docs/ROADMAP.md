@@ -1051,7 +1051,9 @@ Tracking issue #136, integration branch `feature/m8-rex-panes`.
   and per pane an unregistered `MarkdownDocument` (live reload, settings, preprocessors) and a
   `WebViewCoordinator`, placed by following Rex's layout (`rex events`, `session.view`, the
   pane's grid, Rex's window). Scrolling, selection, links, and diagrams are WebKit's own; Rex
-  stays the active app.
+  stays the active app. While the window can't cover the pane, the pane says why (another tab
+  is active, a pane is zoomed, its Rex window isn't on screen, no Rex client on this Mac shows
+  it, `rex` is missing or not answering).
 - Colors follow the terminal by default (`Theme.terminal`, generated from the palette, CSS from
   `ThemeColor.hex` only); `--theme` picks a Peep theme. A document's `peep.theme` doesn't
   apply in panes.
@@ -1062,7 +1064,12 @@ Tracking issue #136, integration branch `feature/m8-rex-panes`.
   `PeepMain` so a file named `rex` still opens.
 - Clicks in Rex: with Peep the default Markdown app and Settings > Reading's new setting on,
   an Open Documents event sent by Rex goes to `peep rex open` instead of a window; every other
-  open is unchanged. `peep rex setup` and `peep rex doctor`.
+  open is unchanged. `peep rex setup` turns the setting on (the app's defaults) and checks the
+  default Markdown app; `peep rex doctor` checks `rex`, the Rex server, Peep.app, the default
+  app, the setting, the pane socket, and Rex running on this Mac (no kitty graphics probe: the
+  overlay doesn't draw in the terminal).
+- Docs: [REX.md](REX.md) (published on peep.now), a README section, and the man page's
+  REX PANES section.
 - Starts with a spike: Rex's terminal support, color replies, and the sender of a Rex click on
   cold launch. A first version drew the page as kitty graphics tiles (offscreen
   `WKWebView.pdf` per rect, in shared memory); it worked but scrolled slowly and couldn't draw

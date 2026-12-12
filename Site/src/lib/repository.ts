@@ -4,4 +4,5 @@ export const repository = "https://github.com/itspriddle/peep";
 // repository root. A link to one of them goes to the page instead of GitHub.
 export const publishedDocs: Readonly<Record<string, string>> = {
     "docs/THEMES.md": "/themes",
+    "docs/REX.md": "/rex",
 };
