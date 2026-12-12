@@ -47,6 +47,13 @@ final class PaneSession {
     var pendingPosition: Position = .keep
     private var steps: Task<Void, Never>?
     private(set) var hasEnded = false
+    /// Where the copy key writes the selection (tests use their own).
+    var pasteboard: NSPasteboard = .general
+    /// Whether scroll keys animate (also off while the reader prefers reduced motion; tests turn
+    /// it off to read positions at once).
+    var scrollsSmoothly = true
+    /// Opens links that leave Peep (the browser, Finder); tests record them instead.
+    var opensOutside: @MainActor (PaneOutsideLink) -> Void = PaneSession.openOutsideApp
 
     init(
         themeSettings: ThemeSettings = .shared, placing: any PanePlacing = NoPanePlacing(),
@@ -94,9 +101,10 @@ final class PaneSession {
 
     private func handle(_ command: PaneCommand) {
         switch command {
-        case .scroll, .copy:
-            // The overlay's own commands (#132's rework).
-            break
+        case .scroll(let scroll):
+            enqueue { await $0.scroll(scroll) }
+        case .copy:
+            enqueue { await $0.copySelection() }
         case .back:
             go(by: -1)
         case .forward:
@@ -161,6 +169,13 @@ final class PaneSession {
         self.renderer = renderer
         renderer.coordinator.webContentProcessDidTerminate = { [weak self] in
             self?.webContentProcessDidTerminate()
+        }
+        // Clicks in the overlay go to the session (the same pane, history), not to windows.
+        renderer.coordinator.linkFollower = { [weak self] url, opening in
+            self?.follow(url, opening: opening)
+        }
+        renderer.coordinator.linkHoverHandler = { [weak self] href in
+            self?.hover(href)
         }
         let pane = RexPaneID(block: open.rexBlock, session: open.rexSession)
         self.pane = pane

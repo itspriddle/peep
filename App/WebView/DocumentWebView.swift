@@ -67,6 +67,44 @@ final class DocumentWebView: WKWebView {
         return !isOpaque
     }
 
+    // MARK: Rex panes (M8)
+
+    /// Whether every click is taken as the first mouse: a Rex pane's overlay (`PaneOverlayPanel`)
+    /// is never key, so without this WebKit would take most first clicks (on links, to start a
+    /// selection) as only bringing the window forward. False for document windows, which keep
+    /// WebKit's own answer.
+    var acceptsEveryFirstMouse = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        acceptsEveryFirstMouse || super.acceptsFirstMouse(for: event)
+    }
+
+    /// Whether the view follows the pointer while its window isn't key (a Rex pane's overlay):
+    /// WebKit's tracking area is active in the key window only, so link hover and cursor
+    /// updates would stop. This adds an always-active tracking area whose moves go to WebKit's
+    /// own handlers. False for document windows.
+    var tracksMouseWhileInactive = false {
+        didSet { updateTrackingAreas() }
+    }
+
+    private var inactiveTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let inactiveTrackingArea {
+            removeTrackingArea(inactiveTrackingArea)
+            self.inactiveTrackingArea = nil
+        }
+        guard tracksMouseWhileInactive else {
+            return
+        }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self,
+            userInfo: nil)
+        addTrackingArea(area)
+        inactiveTrackingArea = area
+    }
+
     /// Called after the effective appearance changes (light and dark). Set by the coordinator,
     /// which redraws diagrams in the matching colors (#117).
     var appearanceDidChange: (() -> Void)?
