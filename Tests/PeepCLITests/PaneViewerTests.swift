@@ -5,33 +5,7 @@ import Testing
 @testable import PeepCLIKit
 
 @Suite("Pane viewer")
-struct PaneViewerTests {
-    /// Rex's pane from the spike: 39 rows of 33 px, 49 columns of 16 px.
-    static let geometry = PaneViewer.Geometry(rows: 39, columns: 49, pixelWidth: 784, pixelHeight: 1287)
-    static let pane = RexPaneID(
-        block: "block:01a26768-c7ad-7e86-b8cd-39949f6cd895", session: "session:01a25de3-9cf4-741e-a7f2-e4c0eba7700c")
-    static let opener = "block:01a2682a-a8a2-7680-bc44-c811d12b083a"
-
-    private func viewer(theme: String? = nil) -> PaneViewer {
-        PaneViewer(
-            file: "/docs/README.md", pane: Self.pane, opener: Self.opener, themeID: theme, geometry: Self.geometry)
-    }
-
-    func replies(_ viewer: inout PaneViewer, _ text: String) -> PaneViewer.Output {
-        var parser = TerminalInputParser()
-        return viewer.receive(parser.read(Array(text.utf8)), pending: false, now: 1)
-    }
-
-    /// A viewer whose page the app has shown.
-    func showing() -> (PaneViewer, PaneViewer.Output) {
-        var viewer = viewer()
-        _ = viewer.start(now: 0)
-        _ = replies(&viewer, "\u{1B}]10;rgb:ff/ff/ff\u{1B}\\\u{1B}]11;rgb:00/00/00\u{1B}\\\u{1B}[?62c")
-        let output = viewer.receive(
-            .state(PaneState(file: "/docs/README.md", title: "Peep", openedAt: 0, opener: Self.opener)))
-        return (viewer, output)
-    }
-
+struct PaneViewerTests: PaneViewerTesting {
     @Test("starts with the terminal modes and the color queries, then opens once the terminal answers")
     func opening() {
         var viewer = viewer()
@@ -73,67 +47,6 @@ struct PaneViewerTests {
         #expect(open.theme == PaneTheme(themeID: "serif", palette: nil, isDark: true))
     }
 
-    @Test("scrolling keys send scroll commands")
-    func scrolling() {
-        var (viewer, _) = showing()
-        var parser = TerminalInputParser()
-        func send(_ text: String) -> [PaneMessage] {
-            viewer.receive(parser.read(Array(text.utf8)), pending: false, now: 2).messages
-        }
-        #expect(send("j") == [.command(.scroll(.lineDown))])
-        #expect(send("\u{1B}[B") == [.command(.scroll(.lineDown))])
-        #expect(send("k") == [.command(.scroll(.lineUp))])
-        #expect(send("d") == [.command(.scroll(.halfPageDown))])
-        #expect(send("u") == [.command(.scroll(.halfPageUp))])
-        #expect(send(" ") == [.command(.scroll(.pageDown))])
-        #expect(send("b") == [.command(.scroll(.pageUp))])
-        #expect(send("\u{06}") == [.command(.scroll(.pageDown))], "Ctrl-F")
-        #expect(send("f").isEmpty)
-        #expect(send("g") == [.command(.scroll(.top))])
-        #expect(send("G") == [.command(.scroll(.bottom))])
-    }
-
-    @Test("the screen says what's happening until the app's window covers the pane")
-    func overlay() {
-        var (viewer, _) = showing()
-        let shown = viewer.receive(.overlay(PaneOverlay(isShown: true)))
-        #expect(!shown.terminal.contains("README.md…"))
-        #expect(shown.terminal.contains(" Peep"), "the status line shows the title")
-        let hidden = viewer.receive(.overlay(PaneOverlay(isShown: false, reason: "Can't find the pane.")))
-        #expect(hidden.terminal.contains("Can't find the pane."))
-    }
-
-    @Test("keys send commands; find is typed in the status line")
-    func commands() {
-        var (viewer, _) = showing()
-        var parser = TerminalInputParser()
-        func send(_ text: String) -> PaneViewer.Output {
-            viewer.receive(parser.read(Array(text.utf8)), pending: false, now: 2)
-        }
-        #expect(send("+").messages == [.command(.zoomIn)])
-        #expect(send("-").messages == [.command(.zoomOut)])
-        #expect(send("0").messages == [.command(.zoomReset)])
-        #expect(send("H").messages == [.command(.back)])
-        #expect(send("L").messages == [.command(.forward)])
-        #expect(send("o").messages == [.command(.popOut)])
-        #expect(send("c").messages == [.command(.copy)])
-        #expect(send("n").messages.isEmpty, "no find yet")
-        let typing = send("/ne")
-        #expect(typing.terminal.contains("/ne"))
-        #expect(typing.messages.isEmpty)
-        #expect(send("\u{7F}x\r").messages == [.command(.find("nx"))])
-        #expect(send("n").messages == [.command(.findNext)])
-        #expect(send("N").messages == [.command(.findPrevious)])
-        #expect(viewer.receive(.status("2 of 5")).terminal.contains("2 of 5"))
-        var escape = TerminalInputParser()
-        #expect(
-            viewer.receive(escape.read([0x1B]) + escape.flush(), pending: false, now: 3).messages == [
-                .command(.endFind)
-            ])
-        #expect(send("q").quit == .normal)
-        #expect(send("\u{1B}[99;5u").quit == .normal)
-    }
-
     @Test("an appearance change and r ask for the colors again and send them as a theme")
     func requery() {
         var (viewer, _) = showing()
@@ -152,26 +65,6 @@ struct PaneViewerTests {
             viewer.receive(parser.read(Array("r".utf8)), pending: false, now: 4).terminal.contains(PaneViewer.queries))
     }
 
-    @Test("a resize redraws at once and tells the app the new grid after a pause")
-    func resize() {
-        var (viewer, _) = showing()
-        let output = replies(&viewer, "\u{1B}[48;20;30;660;480t")
-        #expect(output.terminal.contains("\u{1B}[2J"))
-        #expect(output.messages.isEmpty)
-        var parser = TerminalInputParser()
-        let later = viewer.tick(now: 2, parser: &parser)
-        #expect(later.messages == [.resize(PaneGrid(columns: 30, rows: 20, cellWidth: 16, cellHeight: 33))])
-    }
-
-    @Test("the status line strips control characters from titles and messages")
-    func statusLine() {
-        var (viewer, _) = showing()
-        let output = viewer.receive(.status("evil\u{1B}]52;c;AAAA\u{07}\u{9B}2J"))
-        #expect(!output.terminal.contains("\u{1B}]52"))
-        #expect(!output.terminal.contains("\u{9B}"))
-        #expect(TerminalText.printable("a\u{1B}b\u{85}c\u{2028}d") == "a b c d")
-    }
-
     @Test("a failure before the first page quits with it; after, it's a status")
     func failures() {
         var opening = viewer()
@@ -181,5 +74,77 @@ struct PaneViewerTests {
         let later = viewer.receive(.failure("Reload failed."))
         #expect(later.quit == nil)
         #expect(later.terminal.contains("Reload failed."))
+    }
+
+    @Test("a resize redraws at once at the new size and tells the app the new grid after a pause")
+    func resizeGrid() {
+        var (viewer, _) = showing()
+        let output = replies(&viewer, "\u{1B}[48;20;30;660;480t")
+        #expect(output.terminal.contains("\u{1B}[2J"))
+        #expect(output.terminal.contains("\u{1B}[20;1H\u{1B}[0;7m"), "the status line moves to the new last row")
+        #expect(output.messages.isEmpty)
+        var parser = TerminalInputParser()
+        #expect(viewer.tick(now: 1.05, parser: &parser).messages.isEmpty, "not before the pause")
+        let later = viewer.tick(now: 2, parser: &parser)
+        #expect(later.messages == [.resize(PaneGrid(columns: 30, rows: 20, cellWidth: 16, cellHeight: 33))])
+        #expect(viewer.tick(now: 3, parser: &parser).messages.isEmpty)
+    }
+
+    @Test("a drag's resizes become one, with the last grid; a size the app has already isn't sent")
+    func resizeDebounce() {
+        var (viewer, _) = showing()
+        var parser = TerminalInputParser()
+        viewer.resize(PaneViewer.Geometry(rows: 30, columns: 40, pixelWidth: 640, pixelHeight: 990), now: 1)
+        viewer.resize(PaneViewer.Geometry(rows: 25, columns: 35, pixelWidth: 560, pixelHeight: 825), now: 1.05)
+        #expect(viewer.tick(now: 1.1, parser: &parser).messages.isEmpty)
+        #expect(
+            viewer.tick(now: 1.2, parser: &parser).messages == [
+                .resize(PaneGrid(columns: 35, rows: 25, cellWidth: 16, cellHeight: 33))
+            ])
+        viewer.resize(PaneViewer.Geometry(rows: 30, columns: 40, pixelWidth: 640, pixelHeight: 990), now: 2)
+        viewer.resize(PaneViewer.Geometry(rows: 25, columns: 35, pixelWidth: 560, pixelHeight: 825), now: 2.01)
+        #expect(viewer.tick(now: 3, parser: &parser).messages.isEmpty, "back where it was")
+    }
+
+    @Test("sizes without pixels (TIOCGWINSZ) keep the last cell size, else CSI 16t's, else 0")
+    func cellFallback() {
+        var (viewer, _) = showing()
+        var parser = TerminalInputParser()
+        viewer.resize(PaneViewer.Geometry(rows: 20, columns: 30, pixelWidth: 0, pixelHeight: 0), now: 1)
+        #expect(
+            viewer.tick(now: 2, parser: &parser).messages == [
+                .resize(PaneGrid(columns: 30, rows: 20, cellWidth: 16, cellHeight: 33))
+            ])
+
+        let bare = PaneViewer.Geometry(rows: 24, columns: 80, pixelWidth: 0, pixelHeight: 0)
+        var unknown = PaneViewer(file: "/a.md", pane: Self.pane, opener: nil, themeID: nil, geometry: bare)
+        _ = unknown.start(now: 0)
+        guard case .open(let open) = replies(&unknown, "\u{1B}[?62c").messages.first else {
+            Issue.record("no open")
+            return
+        }
+        #expect(open.grid == PaneGrid(columns: 80, rows: 24, cellWidth: 0, cellHeight: 0))
+
+        var reported = PaneViewer(file: "/a.md", pane: Self.pane, opener: nil, themeID: nil, geometry: bare)
+        _ = reported.start(now: 0)
+        guard case .open(let open) = replies(&reported, "\u{1B}[6;34;17t\u{1B}[?62c").messages.first else {
+            Issue.record("no open")
+            return
+        }
+        #expect(open.grid == PaneGrid(columns: 80, rows: 24, cellWidth: 17, cellHeight: 34))
+    }
+
+    @Test("a pane too short for a page row is drawn but not sent, until it grows")
+    func tinyPane() {
+        var (viewer, _) = showing()
+        var parser = TerminalInputParser()
+        let tiny = replies(&viewer, "\u{1B}[48;1;30;33;480t")
+        #expect(tiny.terminal.contains("\u{1B}[1;1H\u{1B}[0;7m"))
+        #expect(viewer.tick(now: 2, parser: &parser).messages.isEmpty)
+        _ = replies(&viewer, "\u{1B}[48;10;30;330;480t")
+        #expect(
+            viewer.tick(now: 3, parser: &parser).messages == [
+                .resize(PaneGrid(columns: 30, rows: 10, cellWidth: 16, cellHeight: 33))
+            ])
     }
 }

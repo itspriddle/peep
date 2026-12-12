@@ -20,8 +20,10 @@ struct PaneViewer {
 
     enum Quit: Equatable {
         case normal
-        /// With the message to print.
+        /// With the message to print (after the terminal is restored).
         case failure(String)
+        /// `SIGTERM`, `SIGHUP`, or `SIGINT` from outside (Ctrl-C itself is a key).
+        case signalled(Int32)
     }
 
     /// The pane's size: cells, and pixels of the whole text area (0 when the terminal doesn't say).
@@ -31,16 +33,23 @@ struct PaneViewer {
         var pixelWidth: Int
         var pixelHeight: Int
 
+        /// Room for a page row above the status line.
         var isUsable: Bool { rows >= 2 && columns >= 1 }
 
-        /// The grid as the app takes it.
-        var grid: PaneGrid {
-            PaneGrid(
-                columns: min(columns, PaneLimits.gridCells.upperBound),
-                rows: min(rows, PaneLimits.gridCells.upperBound),
-                cellWidth: min(pixelWidth / max(columns, 1), PaneLimits.cellPixels.upperBound),
-                cellHeight: min(pixelHeight / max(rows, 1), PaneLimits.cellPixels.upperBound))
+        /// One cell in pixels, when the pixel size is known.
+        var cell: Cell? {
+            guard pixelWidth > 0, pixelHeight > 0, rows > 0, columns > 0 else {
+                return nil
+            }
+            let cell = Cell(width: pixelWidth / columns, height: pixelHeight / rows)
+            return cell.width > 0 && cell.height > 0 ? cell : nil
         }
+    }
+
+    /// A cell's size in pixels.
+    struct Cell: Equatable {
+        var width: Int
+        var height: Int
     }
 
     enum Phase: Equatable {
@@ -59,7 +68,12 @@ struct PaneViewer {
     let pane: RexPaneID
     let opener: String?
     let themeID: String?
-    var geometry: Geometry
+    private(set) var geometry: Geometry
+    /// The last cell size the terminal reported (a pixel size, or `CSI 16t`), for sizes
+    /// without pixels (`TIOCGWINSZ` on terminals that leave them 0).
+    private(set) var knownCell: Cell?
+    /// The grid the app has (from `open` or the last `resize`).
+    private(set) var sentGrid: PaneGrid?
 
     private(set) var phase = Phase.querying
     /// What the pane shows, from the app's last `state`.
@@ -91,6 +105,17 @@ struct PaneViewer {
         self.opener = opener
         self.themeID = themeID
         self.geometry = geometry
+        knownCell = geometry.cell
+    }
+
+    /// The grid as the app takes it: cells, and a cell's pixels (0 when the terminal never said).
+    var grid: PaneGrid {
+        let cell = geometry.cell ?? knownCell
+        return PaneGrid(
+            columns: min(max(geometry.columns, 1), PaneLimits.gridCells.upperBound),
+            rows: min(max(geometry.rows, 1), PaneLimits.gridCells.upperBound),
+            cellWidth: min(cell?.width ?? 0, PaneLimits.cellPixels.upperBound),
+            cellHeight: min(cell?.height ?? 0, PaneLimits.cellPixels.upperBound))
     }
 
     // MARK: Starting
@@ -133,10 +158,12 @@ struct PaneViewer {
             return
         }
         phase = .opening
+        deadlines.resize = nil
+        sentGrid = grid
         output.messages.append(
             .open(
                 PaneOpen(
-                    file: file, rexBlock: pane.block, rexSession: pane.session, grid: geometry.grid, theme: theme,
+                    file: file, rexBlock: pane.block, rexSession: pane.session, grid: grid, theme: theme,
                     opener: opener)))
     }
 
@@ -150,8 +177,9 @@ struct PaneViewer {
         }
         if let resize = deadlines.resize, now >= resize {
             deadlines.resize = nil
-            if phase != .querying {
-                output.messages.append(.resize(geometry.grid))
+            if phase != .querying, geometry.isUsable, grid != sentGrid {
+                sentGrid = grid
+                output.messages.append(.resize(grid))
             }
         }
         if let escape = deadlines.escape, now >= escape {
@@ -190,17 +218,15 @@ struct PaneViewer {
                 repliesDone(&output)
             }
         case .cellSize(let height, let width):
-            if geometry.pixelHeight == 0 || geometry.pixelWidth == 0 {
-                geometry.pixelHeight = height * geometry.rows
-                geometry.pixelWidth = width * geometry.columns
+            if width > 0, height > 0 {
+                knownCell = Cell(width: width, height: height)
+                scheduleResize(now: now)
             }
         case .resize(let rows, let columns, let pixelHeight, let pixelWidth):
             resize(Geometry(rows: rows, columns: columns, pixelWidth: pixelWidth, pixelHeight: pixelHeight), now: now)
             output.terminal += screen()
         case .key(let key):
             self.key(key, now: now, into: &output)
-        case .graphics, .mouse:
-            break
         }
     }
 
@@ -215,13 +241,22 @@ struct PaneViewer {
         output.terminal += Self.queries
     }
 
-    /// The pane changed size (`SIGWINCH` or mode 2048).
+    /// The pane changed size (`SIGWINCH` or mode 2048): the screen is drawn at the new size at
+    /// once, and the app hears of it after `resizeDelay` without another change (a drag sends
+    /// one `resize`, not dozens).
     mutating func resize(_ new: Geometry, now: Double) {
-        guard new != geometry, new.isUsable else {
+        guard new.rows > 0, new.columns > 0 else {
             return
         }
         geometry = new
-        deadlines.resize = now + Self.resizeDelay
+        knownCell = new.cell ?? knownCell
+        scheduleResize(now: now)
+    }
+
+    private mutating func scheduleResize(now: Double) {
+        if phase != .querying, grid != sentGrid {
+            deadlines.resize = now + Self.resizeDelay
+        }
     }
 
     /// A message from the app.
@@ -229,14 +264,19 @@ struct PaneViewer {
         var output = Output()
         switch message {
         case .state(let state):
+            let first = self.state == nil
             self.state = state
             phase = .showing
-            output.terminal += statusLine()
+            // The first page replaces "Opening…" with the hidden-window line while it's hidden.
+            output.terminal += first ? screen() : statusLine()
         case .overlay(let overlay):
+            guard overlay != self.overlay else {
+                break
+            }
             self.overlay = overlay
             output.terminal += screen()
         case .status(let text):
-            statusMessage = text
+            statusMessage = text.flatMap { $0.isEmpty ? nil : $0 }
             output.terminal += statusLine()
         case .failure(let text):
             if state == nil {

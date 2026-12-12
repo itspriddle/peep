@@ -1,20 +1,16 @@
 import Foundation
 import PeepCore
 
-/// What `peep rex view` reads from its terminal (#133): keys, mouse reports, and the terminal's
-/// replies to its queries. Everything is untrusted input; `TerminalInputParser` turns bytes into
+/// What `peep rex view` reads from its terminal (#133): keys and the terminal's replies to its
+/// queries. No mouse reports: the mouse goes to the app's window over the pane. Everything is untrusted input; `TerminalInputParser` turns bytes into
 /// these and drops what it doesn't recognize.
 enum TerminalEvent: Equatable, Sendable {
     case key(TerminalKey)
-    case mouse(TerminalMouse)
     /// Mode 2048's in-band resize report: cells and pixels of the text area.
     case resize(rows: Int, columns: Int, pixelHeight: Int, pixelWidth: Int)
     /// `CSI 16 t`'s answer: one cell's size in pixels.
     case cellSize(height: Int, width: Int)
     case color(TerminalColorReply)
-    /// A kitty graphics reply (`ESC _ G … ; message ESC \`): the image id and the message (`OK`
-    /// or an error such as `ENOENT:…`).
-    case graphics(imageID: UInt32?, message: String)
     /// Primary device attributes (`CSI ? … c`), which `peep rex view` sends last in a batch of
     /// queries: every reply before it has arrived.
     case deviceAttributes
@@ -41,23 +37,6 @@ struct TerminalKey: Equatable, Sendable {
         self.option = option
         self.command = command
     }
-}
-
-/// An SGR mouse report (mode 1006), in pixels with mode 1016: zero-based from the pane's top
-/// left.
-struct TerminalMouse: Equatable, Sendable {
-    enum Kind: Equatable, Sendable {
-        case press(button: Int)
-        case release(button: Int)
-        /// Motion with no button (mode 1003) or a drag.
-        case move
-        case wheelUp, wheelDown, wheelLeft, wheelRight
-    }
-
-    var kind: Kind
-    var left: Int
-    var top: Int
-    var shift = false
 }
 
 /// Turns terminal input into `TerminalEvent`s, in whatever pieces it arrives.
@@ -119,9 +98,8 @@ struct TerminalInputParser {
                     TerminalEvent.color($0)
                 }
             }
-        case UInt8(ascii: "_"):
-            return stringSequence(at: index, parse: Self.graphicsReply)
-        case UInt8(ascii: "P"):
+        case UInt8(ascii: "_"), UInt8(ascii: "P"):
+            // APC and DCS strings (graphics replies, `DECRQSS` answers): nothing the viewer reads.
             return stringSequence(at: index) { _ in nil }
         case UInt8(ascii: "O"):
             // SS3 arrows and Home/End (application cursor mode).
@@ -217,28 +195,7 @@ struct TerminalInputParser {
         }
     }
 
-    /// `G<key=value,…>;<message>` from the terminal's graphics replies.
-    private static func graphicsReply(_ payload: [UInt8]) -> TerminalEvent? {
-        guard payload.first == UInt8(ascii: "G"), let text = String(bytes: payload.dropFirst(), encoding: .utf8)
-        else {
-            return nil
-        }
-        let parts = text.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
-        var imageID: UInt32?
-        for field in parts[0].split(separator: ",") {
-            let pair = field.split(separator: "=", maxSplits: 1)
-            if pair.count == 2, pair[0] == "i" {
-                imageID = UInt32(pair[1])
-            }
-        }
-        let message = parts.count > 1 ? String(parts[1].prefix(200)) : ""
-        return .graphics(imageID: imageID, message: message)
-    }
-
     private static func csiEvent(body: String, final: Character, raw: [UInt8]) -> TerminalEvent? {
-        if body.hasPrefix("<"), final == "M" || final == "m" {
-            return mouse(body.dropFirst(), released: final == "m")
-        }
         if body.hasPrefix("?"), final == "c" {
             return .deviceAttributes
         }
@@ -281,7 +238,8 @@ struct TerminalInputParser {
         }
     }
 
-    /// Kitty's `CSI code ; modifiers u`.
+    /// Kitty's `CSI code ; modifiers u` (with `CSI > 1 u`, the disambiguated keys: Escape,
+    /// modified characters such as Ctrl-F, Shift-Space, and Cmd-F, and the keypad).
     private static func kittyKey(_ fields: [Int?]) -> TerminalEvent? {
         guard let code = fields.first.flatMap(\.self) else {
             return nil
@@ -289,17 +247,56 @@ struct TerminalInputParser {
         let modifiers = fields.count > 1 ? fields[1] : nil
         let name: TerminalKey.Name
         switch code {
-        case 13, 57414: name = .enter
+        case 13: name = .enter
         case 9: name = .tab
         case 127, 8: name = .backspace
         case 27: name = .escape
+        case 57399...57426:
+            guard let keypad = keypad(code) else {
+                return nil
+            }
+            name = keypad
         default:
-            guard let scalar = UnicodeScalar(UInt32(code)), code >= 0x20, !(57344...63743).contains(code) else {
+            guard code >= 0x20, !(0x7F...0x9F).contains(code), !(57344...63743).contains(code),
+                let scalar = UnicodeScalar(UInt32(code))
+            else {
                 return nil
             }
             name = .character(Character(scalar))
         }
-        return .key(modified(TerminalKey(name), modifiers))
+        var key = modified(TerminalKey(name), modifiers)
+        // A terminal may report Shift-g as `g` with Shift instead of `G`: the viewer's keys
+        // are the shifted characters.
+        if key.shift, case .character(let character) = key.name, character.isLowercase,
+            let upper = character.uppercased().first, character.uppercased().count == 1
+        {
+            key.name = .character(upper)
+        }
+        return .key(key)
+    }
+
+    /// Kitty's keypad keys (57399 KP_0 to 57426 KP_DELETE), as the keys they stand for.
+    private static func keypad(_ code: Int) -> TerminalKey.Name? {
+        switch code {
+        case 57399...57408:
+            String(code - 57399).first.map { .character($0) }
+        case 57409: .character(".")
+        case 57410: .character("/")
+        case 57411: .character("*")
+        case 57412: .character("-")
+        case 57413: .character("+")
+        case 57414: .enter
+        case 57415: .character("=")
+        case 57417: .leftArrow
+        case 57418: .rightArrow
+        case 57419: .upArrow
+        case 57420: .downArrow
+        case 57421: .pageUp
+        case 57422: .pageDown
+        case 57423: .home
+        case 57424: .end
+        default: nil
+        }
     }
 
     /// Applies xterm/kitty modifiers (1 + a bit mask: shift 1, option 2, control 4, command 8).
@@ -314,31 +311,5 @@ struct TerminalInputParser {
         key.control = bits & 4 != 0
         key.command = bits & 8 != 0
         return key
-    }
-
-    /// SGR `<button;x;y` (pressed: `M`, released: `m`), x and y one-based.
-    private static func mouse(_ body: Substring, released: Bool) -> TerminalEvent? {
-        let fields = body.split(separator: ";").map { Int($0) }
-        guard fields.count == 3, let code = fields[0], let column = fields[1], let row = fields[2], code >= 0 else {
-            return nil
-        }
-        let left = max(column - 1, 0)
-        let top = max(row - 1, 0)
-        let shift = code & 4 != 0
-        let kind: TerminalMouse.Kind
-        if code & 64 != 0 {
-            switch code & 3 {
-            case 0: kind = .wheelUp
-            case 1: kind = .wheelDown
-            case 2: kind = .wheelLeft
-            default: kind = .wheelRight
-            }
-        } else if code & 32 != 0 {
-            kind = .move
-        } else {
-            let button = code & 3
-            kind = released ? .release(button: button) : .press(button: button)
-        }
-        return .mouse(TerminalMouse(kind: kind, left: left, top: top, shift: shift))
     }
 }

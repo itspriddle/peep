@@ -35,9 +35,18 @@ struct RexViewCommand: AsyncParsableCommand {
         commandName: "view",
         abstract: "Show a Markdown file in this terminal pane.",
         discussion: """
-            Peep.app shows the page over the pane (it starts hidden if it isn't running). Colors \
-            follow the terminal's unless --theme picks a Peep theme. Press ? in the pane for its \
-            keys, q to quit.
+            Run in a Rex pane. Peep.app (started in the background if it isn't running) lays \
+            the rendered page in a window over every row of the pane but the last, which is \
+            this command's status line: the title, find, hovered links, and messages. The page \
+            takes the mouse (scroll, select, click links) while Rex stays the active app; keys \
+            typed in the pane go to the page. Colors follow the terminal's unless --theme picks \
+            a Peep theme. The page reloads when the file is saved.
+
+            Keys: j/k or the arrows scroll a line, d/u half a page, Space/b a page, g/G to the \
+            top or end. / finds (Enter searches, Esc cancels), n/N go to the next or previous \
+            match, Esc ends the find. Backspace or H goes back, L forward. +, -, and 0 zoom. c \
+            copies the selection, o opens the file in a Peep window, r reloads the terminal's \
+            colors, ? shows the keys, and q quits.
             """
     )
 
@@ -53,15 +62,20 @@ struct RexViewCommand: AsyncParsableCommand {
     var file: String
 
     func run() async throws {
+        let status: Int32
         do {
-            try await view()
-        } catch let error as CLIError {
+            status = try await view()
+        } catch {
             FileHandle.standardError.write(Data("peep: \(error.message)\n".utf8))
             throw ExitCode(error.status)
         }
+        if status != 0 {
+            throw ExitCode(status)
+        }
     }
 
-    private func view() async throws(CLIError) {
+    /// Runs the pane; the exit status (nonzero after a signal).
+    private func view() async throws(CLIError) -> Int32 {
         let url = URL(filePath: file, relativeTo: URL.currentDirectory()).standardizedFileURL
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isDirectory),
@@ -69,22 +83,50 @@ struct RexViewCommand: AsyncParsableCommand {
         else {
             throw CLIError("\(file): no such readable file", status: ExitStatus.noInput)
         }
+        let path = url.path(percentEncoded: false)
+        guard path.utf8.count <= PaneLimits.maximumPath else {
+            throw CLIError("\(file): the path is too long", status: ExitStatus.usage)
+        }
+        let themeID = try Self.themeID(theme)
         let terminal = try TerminalSession()
         guard let pane = Self.rexPane() else {
-            throw CLIError("run peep rex view in a Rex pane", status: ExitStatus.usage)
+            throw CLIError(
+                "peep rex view runs in a Rex pane (REX_BLOCK and REX_SESSION aren't set); use peep FILE for a window",
+                status: ExitStatus.usage)
+        }
+        if let opener {
+            let check = PaneMessage.state(PaneState(file: "/", title: "", openedAt: 0, opener: opener))
+            guard (try? check.validate()) != nil else {
+                throw CLIError("--opener takes a Rex block id", status: ExitStatus.usage)
+            }
         }
         guard let geometry = terminal.geometry() else {
             throw CLIError("can't read the pane's size", status: ExitStatus.ioError)
         }
         let connection = try await Self.connect()
-        let viewer = PaneViewer(
-            file: url.path(percentEncoded: false), pane: pane, opener: opener,
-            themeID: theme?.trimmingCharacters(in: .whitespaces), geometry: geometry)
-        try terminal.enterRawMode()
+        let viewer = PaneViewer(file: path, pane: pane, opener: opener, themeID: themeID, geometry: geometry)
         let loop = try PaneRunLoop(terminal: terminal, connection: connection, viewer: viewer)
-        if let failure = loop.run() {
-            throw CLIError(failure, status: ExitStatus.unavailable)
+        try terminal.enterRawMode()
+        switch loop.run() {
+        case .normal:
+            return 0
+        case .failure(let message):
+            throw CLIError(message, status: ExitStatus.unavailable)
+        case .signalled(let number):
+            return 128 + number
         }
+    }
+
+    /// `--theme`'s id, trimmed; nil without one.
+    static func themeID(_ value: String?) throws(CLIError) -> String? {
+        guard let value else {
+            return nil
+        }
+        let id = value.trimmingCharacters(in: .whitespaces)
+        guard !id.isEmpty, id.utf8.count <= 256, !id.unicodeScalars.contains(where: { $0.value < 0x20 }) else {
+            throw CLIError("--theme takes a theme id", status: ExitStatus.usage)
+        }
+        return id
     }
 
     /// The app's connection. Debug builds only: `PEEP_TEST_PANE_SOCKET` names a socket to use
