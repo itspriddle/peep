@@ -4,18 +4,19 @@ Milestones are ordered by dependency. Each one becomes a GitHub milestone, then 
 into issues in its own planning session. Scope lists are starting points, not contracts. Refine
 them when the milestone is broken down.
 
-| Milestone                               | Theme                          | Release   | Status |
-| --------------------------------------- | ------------------------------ | --------- | ------ |
-| [M0](#m0-foundation)                    | Foundation                     | -         | Done   |
-| [M1](#m1-core-rendering)                | Core rendering                 | -         | Done   |
-| [M2](#m2-viewer-app)                    | Viewer app                     | -         | Done   |
-| [M3](#m3-themes)                        | Themes                         | -         | Done   |
-| [M4](#m4-flavors-and-preprocessors)     | Flavors and preprocessors      | -         | Done   |
-| [M5](#m5-cli)                           | CLI                            | -         | Done   |
-| [Gate](#gate-choose-the-name)           | Choose the final name          | -         | Done   |
-| [M6](#m6-distribution-and-v010)         | Distribution                   | **0.1.0** | Done   |
-| [M7](#m7-diagrams)                      | Diagrams                       | -         |        |
-| [1.0](#10)                              | PDF, math, RTL, proofreading…  | 1.0       |        |
+| Milestone                               | Theme                          | Release   | Status  |
+| --------------------------------------- | ------------------------------ | --------- | ------- |
+| [M0](#m0-foundation)                    | Foundation                     | -         | Done    |
+| [M1](#m1-core-rendering)                | Core rendering                 | -         | Done    |
+| [M2](#m2-viewer-app)                    | Viewer app                     | -         | Done    |
+| [M3](#m3-themes)                        | Themes                         | -         | Done    |
+| [M4](#m4-flavors-and-preprocessors)     | Flavors and preprocessors      | -         | Done    |
+| [M5](#m5-cli)                           | CLI                            | -         | Done    |
+| [Gate](#gate-choose-the-name)           | Choose the final name          | -         | Done    |
+| [M6](#m6-distribution-and-v010)         | Distribution                   | **0.1.0** | Done    |
+| [M7](#m7-diagrams)                      | Diagrams                       | -         |         |
+| [M8](#m8-rex-panes-shelved)             | Rex panes                      | -         | Shelved |
+| [1.0](#10)                              | PDF, math, RTL, proofreading…  | 1.0       |         |
 
 ## M0: Foundation
 
@@ -161,7 +162,7 @@ kernel's start time) to two animation frames after the first page load finished,
 build, Apple silicon, median of 6 launches with the file as an argument:
 
 | Document | Size | First open read + render (main thread) | Cold open to first paint |
-| -------- | ---- | -------------------------------------- | ------------------------ |
+| -------- | ---- | -------------------------------------- | ------- |
 | peep README | 1.7 KB | 3 ms | 372 ms |
 | `bat` README (corpus) | 34 KB | 8 ms | 422 ms |
 | Synthetic (code, tables, lists) | 1 MB | 161 ms | 737 ms |
@@ -1036,6 +1037,22 @@ within the security model: tracking issue #118, integration branch `feature/m7-d
   redrawn after live reloads and on theme or appearance changes, off with Render diagrams; a
   block it can't draw stays code with a note. `peep --html`, Copy as HTML, and Quick Look keep
   the code block.
+
+## M8: Rex panes (shelved)
+
+**Status:** Shelved (2026-12-12). Tracking issue #136.
+
+Peep's rendered page in a [Rex](https://www.superlogical.com/rex) terminal pane. Two attempts:
+
+- Kitty graphics tiles (`archive/m8-rex-panes-kitty-tiles`): worked with local and remote Rex
+  sessions, but scrolling was choppy (Rex holds about 150-200 MB of graphics, and the page was
+  re-rendered and resent as PNG tiles), and a picture of a page can't be selected or copied.
+- A WebKit overlay window over the pane (`archive/m8-rex-panes-overlay`): much smoother, but
+  local only (a remote session would need two Peeps talking and tracking window placement), and
+  the overlay shows up in Exposé and in Rex's everything picker.
+
+Neither is good enough to ship. Revisit if Rex gains a native way to show HTML in a pane. The
+tags keep the code; nothing from it is on `main`.
 
 ## 1.0
 
