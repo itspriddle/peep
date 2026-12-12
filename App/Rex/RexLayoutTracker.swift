@@ -8,9 +8,11 @@ import PeepCore
 /// learning at 5 Hz). Nothing runs until the first pane is followed, and everything stops with
 /// the last.
 ///
-/// A pane is hidden (nil) while its block isn't displayed, isn't in its session's active window,
-/// is behind a zoomed block or in a minimized floating layer, was closed, its Rex window can't be
-/// found, its body is too small, or for `settleDelay` after its layout changes (Rex animates).
+/// A pane is hidden while its block isn't displayed, isn't in its session's active window, is
+/// behind a zoomed block or in a minimized floating layer, was closed, its Rex window can't be
+/// found, its body is too small, or `rex` can't be run or doesn't answer: each with a
+/// `PaneHiddenReason`. It's hidden with no reason for `settleDelay` after its layout changes (Rex
+/// animates) and until `rex` first answers.
 @MainActor
 final class RexLayoutTracker: PanePlacing {
     static let settleDelay: TimeInterval = 0.4
@@ -24,6 +26,8 @@ final class RexLayoutTracker: PanePlacing {
     private var sizes: [RexPaneID: RexBlockSize] = [:]
     private var refreshes: [String: Task<Void, Never>] = [:]
     private var staleSessions = Set<String>()
+    /// Why a session has no view: its last refresh failed and none came in before.
+    private var failures: [String: PaneHiddenReason] = [:]
     private var pairing = RexWindowPairing()
     private var preferences = RexPreferences(insets: .standard)
     private var lastPreferencesRead = -TimeInterval.infinity
@@ -33,8 +37,8 @@ final class RexLayoutTracker: PanePlacing {
 
     private struct Follower {
         var grid: PaneGrid
-        var onChange: @MainActor (PanePlacement?) -> Void
-        var placement: PanePlacement?
+        var onChange: @MainActor (PanePlacementState) -> Void
+        var state = PanePlacementState.hidden(nil)
         var layout: LayoutKey?
         var settledAt = -TimeInterval.infinity
         /// The window laid over the pane, once the session says.
@@ -58,7 +62,7 @@ final class RexLayoutTracker: PanePlacing {
 
     // MARK: PanePlacing
 
-    func follow(_ pane: RexPaneID, grid: PaneGrid, onChange: @escaping @MainActor (PanePlacement?) -> Void) {
+    func follow(_ pane: RexPaneID, grid: PaneGrid, onChange: @escaping @MainActor (PanePlacementState) -> Void) {
         if followers.isEmpty {
             start()
         }
@@ -81,6 +85,7 @@ final class RexLayoutTracker: PanePlacing {
         sizes[pane] = nil
         if !followers.keys.contains(where: { $0.session == pane.session }) {
             views[pane.session] = nil
+            failures[pane.session] = nil
         }
         if followers.isEmpty {
             stop()
@@ -118,6 +123,7 @@ final class RexLayoutTracker: PanePlacing {
         timer = nil
         views = [:]
         sizes = [:]
+        failures = [:]
         pairing = RexWindowPairing()
     }
 
@@ -161,9 +167,13 @@ final class RexLayoutTracker: PanePlacing {
             guard !blocks.isEmpty else {
                 break
             }
-            let (view, blockSizes) = await Self.fetch(session, blocks: blocks, runner: environment.runner)
+            let runner = environment.runner
+            let (view, blockSizes) = await Self.fetch(session, blocks: blocks, runner: runner)
             if let view, followers.keys.contains(where: { $0.session == session }) {
                 views[session] = view
+                failures[session] = nil
+            } else if view == nil {
+                failures[session] = await runner.isInstalled() ? .rexNotAnswering : .rexNotFound
             }
             for (block, size) in blockSizes {
                 let pane = RexPaneID(block: block, session: session)
@@ -173,23 +183,6 @@ final class RexLayoutTracker: PanePlacing {
             }
         } while staleSessions.remove(session) != nil
         refreshes[session] = nil
-    }
-
-    nonisolated private static func fetch(
-        _ session: String, blocks: [String], runner: any RexRunning
-    ) async -> (RexSessionView?, [String: RexBlockSize]) {
-        async let view = runner.sessionView(session)
-        let sizes = await withTaskGroup(of: (String, RexBlockSize?).self) { group in
-            for block in blocks {
-                group.addTask { (block, await runner.blockSize(block, session: session)) }
-            }
-            var sizes: [String: RexBlockSize] = [:]
-            for await (block, size) in group {
-                sizes[block] = size
-            }
-            return sizes
-        }
-        return (await view, sizes)
     }
 
     // MARK: Placing
@@ -220,42 +213,42 @@ final class RexLayoutTracker: PanePlacing {
             guard var follower = followers[pane] else {
                 continue
             }
-            let placement = place(pane, &follower, windows: windows, now: now)
-            let changed = placement != follower.placement
-            follower.placement = placement
+            let state = place(pane, &follower, windows: windows, now: now)
+            let changed = state != follower.state
+            follower.state = state
             followers[pane] = follower
             if changed {
-                follower.onChange(placement)
-            } else if let placement, let overlay = follower.overlayWindow {
+                follower.onChange(state)
+            } else if let placement = state.placement, let overlay = follower.overlayWindow {
                 // Rex raised its window over the overlay (it activated, or a click): order it back.
                 let current = order ?? environment.windowOrder()
                 order = current
                 if !Self.isOrdered(overlay, above: placement.rexWindowNumber, in: current) {
-                    follower.onChange(placement)
+                    follower.onChange(state)
                 }
             }
         }
     }
 
-    /// Whether `overlay` is in front of `rexWindow` in a front-to-back window list. A list
-    /// without the Rex window says nothing (it may have just closed).
-    static func isOrdered(_ overlay: Int, above rexWindow: Int, in order: [Int]) -> Bool {
-        guard let rex = order.firstIndex(of: rexWindow) else {
-            return true
-        }
-        guard let mine = order.firstIndex(of: overlay) else {
-            return false
-        }
-        return mine < rex
-    }
-
     private func place(_ pane: RexPaneID, _ follower: inout Follower, windows: [RexWindow], now: TimeInterval)
-        -> PanePlacement?
+        -> PanePlacementState
     {
-        guard let view = views[pane.session], sizes[pane]?.isDisplayed == true,
-            case .shown(let rect, let floating) = view.placement(of: pane.block)
-        else {
-            return nil
+        guard let view = views[pane.session] else {
+            return .hidden(failures[pane.session])
+        }
+        let rect: CGRect
+        let floating: Bool
+        switch view.placement(of: pane.block) {
+        case .shown(let shownRect, let isFloating):
+            (rect, floating) = (shownRect, isFloating)
+        case .hidden(let why):
+            return .hidden(Self.reason(for: why))
+        }
+        guard let size = sizes[pane] else {
+            return .hidden(nil)
+        }
+        guard size.isDisplayed else {
+            return .hidden(.notDisplayed)
         }
         let insets = preferences.insets
         let grid = grid(for: pane, follower)
@@ -266,7 +259,7 @@ final class RexLayoutTracker: PanePlacing {
             return RexPaneGeometry.mismatch(of: grid, scale: self.environment.scale(window.bounds), with: body)
         }
         guard let window else {
-            return nil
+            return .hidden(windows.isEmpty ? .rexWindowNotOnScreen : .unmatchedWindow)
         }
         let layout = LayoutKey(rect: rect, floating: floating, insets: insets, window: window.number)
         if layout != follower.layout {
@@ -274,7 +267,7 @@ final class RexLayoutTracker: PanePlacing {
             follower.settledAt = now + Self.settleDelay
         }
         guard now >= follower.settledAt else {
-            return nil
+            return .hidden(nil)
         }
         let (body, radius) = RexPaneGeometry.body(of: rect, floating: floating, in: window.bounds, insets: insets)
         guard
@@ -282,9 +275,9 @@ final class RexLayoutTracker: PanePlacing {
                 body: body, grid: grid, scale: environment.scale(window.bounds),
                 primaryScreenHeight: environment.primaryScreenHeight())
         else {
-            return nil
+            return .hidden(.tooSmall)
         }
-        return PanePlacement(frame: frame, rexWindowNumber: window.number, cornerRadius: radius)
+        return .placed(PanePlacement(frame: frame, rexWindowNumber: window.number, cornerRadius: radius))
     }
 
     /// The pane's grid as its client reported it; when that has no cell size, Rex's.
@@ -298,5 +291,47 @@ final class RexLayoutTracker: PanePlacing {
             return grid
         }
         return follower.grid
+    }
+}
+
+extension RexLayoutTracker {
+    /// Whether `overlay` is in front of `rexWindow` in a front-to-back window list. A list
+    /// without the Rex window says nothing (it may have just closed).
+    static func isOrdered(_ overlay: Int, above rexWindow: Int, in order: [Int]) -> Bool {
+        guard let rex = order.firstIndex(of: rexWindow) else {
+            return true
+        }
+        guard let mine = order.firstIndex(of: overlay) else {
+            return false
+        }
+        return mine < rex
+    }
+
+    nonisolated fileprivate static func fetch(
+        _ session: String, blocks: [String], runner: any RexRunning
+    ) async -> (RexSessionView?, [String: RexBlockSize]) {
+        async let view = runner.sessionView(session)
+        let sizes = await withTaskGroup(of: (String, RexBlockSize?).self) { group in
+            for block in blocks {
+                group.addTask { (block, await runner.blockSize(block, session: session)) }
+            }
+            var sizes: [String: RexBlockSize] = [:]
+            for await (block, size) in group {
+                sizes[block] = size
+            }
+            return sizes
+        }
+        return (await view, sizes)
+    }
+
+    /// What the pane's screen says for a block `session.view` doesn't show.
+    static func reason(for hidden: RexBlockPlacement.HiddenReason) -> PaneHiddenReason? {
+        switch hidden {
+        case .missing: .closed
+        case .inactiveWindow: .inactiveTab
+        case .zoomed: .zoomed
+        case .minimized: .minimized
+        case .notLaidOut: nil
+        }
     }
 }

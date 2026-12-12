@@ -36,7 +36,9 @@ struct RexLayoutTrackerTests {
         var preferences = RexPreferences(insets: .standard, focusedSession: RexLayoutTrackerTests.session)
         var isRexFrontmost = false
         var order: [Int] = []
-        var placements: [RexPaneID: [PanePlacement?]] = [:]
+        var states: [RexPaneID: [PanePlacementState]] = [:]
+        /// Each reported state's placement (nil for hidden).
+        var placements: [RexPaneID: [PanePlacement?]] { states.mapValues { $0.map(\.placement) } }
         lazy var tracker = RexLayoutTracker(environment: environment)
 
         var environment: RexLayoutEnvironment {
@@ -59,7 +61,7 @@ struct RexLayoutTrackerTests {
         }
 
         func follow(_ pane: RexPaneID, grid: PaneGrid = RexLayoutTrackerTests.grid) async {
-            tracker.follow(pane, grid: grid) { [unowned self] in placements[pane, default: []].append($0) }
+            tracker.follow(pane, grid: grid) { [unowned self] in states[pane, default: []].append($0) }
             await tracker.refreshAll()
         }
 
@@ -77,6 +79,11 @@ struct RexLayoutTrackerTests {
 
         func last(_ pane: RexPaneID) -> PanePlacement?? {
             placements[pane]?.last
+        }
+
+        /// Why the pane is hidden, as last reported (nil when placed, or hidden with no reason).
+        func reason(_ pane: RexPaneID) -> PaneHiddenReason? {
+            states[pane]?.last?.reason
         }
     }
 
@@ -225,13 +232,14 @@ struct RexLayoutTrackerTests {
         harness.windows = [other, Self.rexWindow]
         await harness.follow(Self.middle)
         harness.settle()
-        #expect(harness.placements[Self.middle] == nil, "same-size windows are ambiguous")
+        #expect(harness.placements[Self.middle] == [nil], "same-size windows are ambiguous")
+        #expect(harness.reason(Self.middle) == .unmatchedWindow)
 
         harness.isRexFrontmost = true
         harness.windows = [Self.rexWindow, other]
         harness.now += RexLayoutTracker.preferencesInterval + 0.01
         harness.tracker.tick()
-        #expect(harness.placements[Self.middle] == nil, "one sample isn't enough")
+        #expect(harness.placements[Self.middle] == [nil], "one sample isn't enough")
         harness.now += RexLayoutTracker.preferencesInterval + 0.01
         harness.tracker.tick()
         harness.now += RexLayoutTracker.settleDelay + 0.01

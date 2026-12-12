@@ -208,6 +208,23 @@ peep --html --no-diagrams map.md > map.html     # geojson, topojson, and stl blo
 | 73 | The `--output` file couldn't be written |
 | 74 | Writing to standard output failed |
 
+## Rex panes
+
+In [Rex](https://www.superlogical.com/rex), the terminal multiplexer, Peep can show a rendered
+file in a pane, beside your shell or editor. Peep lays its page over the pane, with the pane's
+colors (or `--theme`), live reload, links, find, and zoom; the keys you type in the pane drive
+it, the mouse goes straight to the page, and Rex stays the active app. `o` pops the file out to
+a Peep window at the same place. Rex and Peep must be on the same Mac. Run these in a Rex pane:
+
+```text
+peep rex view README.md     # show README.md in this pane (q quits, ? shows the keys)
+peep rex open notes.md      # show notes.md in a pane beside this one
+peep rex setup              # open Markdown clicked in Rex in a pane beside it
+peep rex doctor             # check what panes need
+```
+
+See [Peep in Rex panes](docs/REX.md) for the keys, setup, and troubleshooting.
+
 ## Command line tool
 
 The `peep` command ships inside the app. To put it on your `PATH`, choose Peep > Install Command

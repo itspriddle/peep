@@ -9,6 +9,8 @@ protocol RexRunning: Sendable {
     /// `rex events --all --json`, one line at a time. The stream ends when the process exits;
     /// cancelling the iteration stops the process.
     func events() -> AsyncStream<Data>
+    /// Whether there's a `rex` to run (when a run fails, whether it's missing or not answering).
+    func isInstalled() async -> Bool
 }
 
 extension RexRunning {
@@ -80,6 +82,10 @@ actor RexCLI: RexRunning {
             }
         }
         return nil
+    }
+
+    func isInstalled() async -> Bool {
+        await executableURL() != nil
     }
 
     nonisolated func run(_ arguments: [String], timeout: Duration) async -> Data? {

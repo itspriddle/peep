@@ -220,8 +220,13 @@ lock the build database.
     when the window starts or stops covering the pane), `PaneRenderer` (a
     `WebViewCoordinator` in a `PaneOverlayPanel`, moved by `place(_:)`, which orders it
     above the Rex window on every call), and `PanePlacing` (follows a pane and reports its
-    `PanePlacement`, nil while it isn't on screen, and again when Rex raises its window over
-    the overlay; `RexLayoutTracker` in the app, fakes in tests). `PaneOverlayPanel` is a
+    `PanePlacementState`: `.placed(PanePlacement)`, again when Rex raises its window over the
+    overlay, or `.hidden(PaneHiddenReason?)`, whose `message` the session sends as `overlay`'s
+    reason, sent only when it changes; no reason while the layout settles or before `rex` first
+    answers; `RexLayoutTracker` in the app, fakes in tests). Pop out (`o`,
+    `PaneSession.popOut()`, awaitable, returns the document) opens the pane's file through
+    `NSDocumentController` and scrolls the window to the pane's source line (`pendingSourceLine`
+    before its first page); `activateApp` is injectable. `PaneOverlayPanel` is a
     borderless `.nonactivatingPanel` that is never key or main (Rex keeps the keyboard; keys
     arrive as `command`s), clipped to the bottom `cornerRadius`, filled with the theme
     background. Its web view sets `DocumentWebView.acceptsEveryFirstMouse` and
@@ -231,7 +236,8 @@ lock the build database.
     keys through `peep.scrollPage`, copy through `peep.selection` to the injectable
     `pasteboard`; links leaving Peep through the injectable `opensOutside`.
   - `Rex/` (M8): `RexRunning` / `RexCLI` (an actor; Rex Server.app's own `rex`, else the
-    login shell `PATH`, found on first use; `run(_:timeout:)` and line-streamed `events()`),
+    login shell `PATH`, found on first use; `run(_:timeout:)`, line-streamed `events()`, and
+    `isInstalled()`, which tells a missing `rex` from one that doesn't answer),
     `RexLayoutEnvironment` (every outside input as closures: windows, window order,
     preferences, screens, clock; `.live()`), and `RexLayoutTracker: PanePlacing` (runs only
     while panes are followed: `rex events` restarted after 2 s, `session.view` and
@@ -447,6 +453,15 @@ lock the build database.
   width (wide characters count 2). Keys do nothing but q/Ctrl-C until `open` is sent. It needs
   `REX_BLOCK`; Rex sets `REX_SESSION` only for interactive shells, so without it the session
   comes from `rex whoami --json`. Debug only: `PEEP_TEST_PANE_SOCKET`.
+  `setup` (`RexSetupCommand`, logic in `RexSetup`) writes the app's `RexOpensClicksInPanes`
+  (`RexClickRouting.settingKey`, `CFPreferences` in `now.peep.Peep`; the app's store owns the
+  setting) and checks the default Markdown app; `--dry-run`. `doctor` (`RexDoctorCommand`,
+  `RexDoctor.checks(in:)`, one `RexDoctorCheck` per line: ok, warn, FAIL plus a fix; exit 1 on
+  a FAIL). Both run over `RexToolEnvironment` (variables, `rex` runs, `AppLocator`, Launch
+  Services, the setting, the pane socket, Rex running; `.live`), faked in
+  `RexSetupDoctorTests`. `RexProcess` finds `rex` (`REX_BIN_DIR`, then `PATH`) for them and
+  `view`. `peep rex` isn't in generate-manual's output: the man page's REX PANES section is
+  `ManualPage.rexCommands`, which must list every `RexCommand` command.
 - `Tests/PeepCLITests`: CLI tests under `swift test`. `CLIHarness.run` parses and runs the command
   in-process against a fake `CLIEnvironment` (captured streams, `RecordingAppOpener`);
   `CLIBinary.run` runs the built `peep` with stdin and captures stdout, stderr, and the status.
@@ -465,6 +480,9 @@ lock the build database.
   under ASan and TSan at each milestone close-out (`-enableAddressSanitizer YES` / `-enableThreadSanitizer YES`).
 - `AppUITests/`: XCTest UI tests (see "UI tests" below). `App/Testing/UITestHooks.swift` holds
   the Debug-only launch hooks they use.
+- `docs/REX.md` (M8): the end-user guide to Rex panes (`peep rex view`, keys, `open`, click
+  routing, setup, doctor, troubleshooting with `PeepRexInsets`, security), published on peep.now
+  at `/rex` (`Site/src/pages/rex.astro`). A change to pane keys, commands, or setup updates it.
 - `docs/THEMES.md`: the end-user theme authoring guide, with `docs/example-theme.css` and
   `docs/github-soft-dark.css` (an `extends: github` example).
   `ThemeGuideTests` loads the example and checks the guide's snippets, limits, and error

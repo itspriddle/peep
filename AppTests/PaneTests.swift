@@ -62,9 +62,9 @@ struct PaneTests {
         var updates: [(pane: RexPaneID, grid: PaneGrid)] = []
         var stopped: [RexPaneID] = []
         var overlayWindows: [RexPaneID: Int] = [:]
-        private var handlers: [RexPaneID: @MainActor (PanePlacement?) -> Void] = [:]
+        private var handlers: [RexPaneID: @MainActor (PanePlacementState) -> Void] = [:]
 
-        func follow(_ pane: RexPaneID, grid: PaneGrid, onChange: @escaping @MainActor (PanePlacement?) -> Void) {
+        func follow(_ pane: RexPaneID, grid: PaneGrid, onChange: @escaping @MainActor (PanePlacementState) -> Void) {
             followed.append((pane, grid))
             handlers[pane] = onChange
         }
@@ -82,8 +82,13 @@ struct PaneTests {
             overlayWindows[pane] = number
         }
 
+        /// Places the pane, or (nil) hides it with no reason.
         func place(_ pane: RexPaneID, _ placement: PanePlacement?) {
-            handlers[pane]?(placement)
+            report(pane, placement.map(PanePlacementState.placed) ?? .hidden(nil))
+        }
+
+        func report(_ pane: RexPaneID, _ state: PanePlacementState) {
+            handlers[pane]?(state)
         }
     }
 

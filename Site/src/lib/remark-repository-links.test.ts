@@ -21,6 +21,7 @@ describe("repositoryURL", () => {
 
     it("sends a published doc to its page", () => {
         expect(repositoryURL("THEMES.md#wiki-links", "docs/VISION.md")).toBe("/themes#wiki-links");
+        expect(repositoryURL("docs/REX.md#doctor", "README.md")).toBe("/rex#doctor");
     });
 
     it("leaves absolute URLs and fragments alone", () => {

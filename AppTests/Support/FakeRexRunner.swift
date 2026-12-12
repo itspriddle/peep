@@ -10,6 +10,7 @@ final class FakeRexRunner: RexRunning, @unchecked Sendable {
     private var calls: [[String]] = []
     private var streams: [AsyncStream<Data>.Continuation] = []
     private var stopped = 0
+    private var installed = true
 
     func setView(_ data: Data?) {
         lock.withLock { view = data }
@@ -17,6 +18,15 @@ final class FakeRexRunner: RexRunning, @unchecked Sendable {
 
     func setSize(_ data: Data?, for block: String) {
         lock.withLock { sizes[block] = data }
+    }
+
+    /// Whether `isInstalled()` says there's a `rex` (when runs fail).
+    func setInstalled(_ value: Bool) {
+        lock.withLock { installed = value }
+    }
+
+    func isInstalled() async -> Bool {
+        lock.withLock { installed }
     }
 
     var callCount: Int { lock.withLock { calls.count } }

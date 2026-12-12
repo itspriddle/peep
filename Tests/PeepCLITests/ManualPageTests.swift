@@ -47,7 +47,7 @@ struct ManualPageTests {
         #expect(
             Self.sectionTitles(page) == [
                 "NAME", "SYNOPSIS", "DESCRIPTION", "ENVIRONMENT", "FILES", "EXIT STATUS", "EXAMPLES",
-                "SECURITY CONSIDERATIONS",
+                "REX PANES", "SECURITY CONSIDERATIONS",
             ])
     }
 
@@ -106,6 +106,18 @@ struct ManualPageTests {
         #expect(folder.hasSuffix("/") ? folder == displayed + "/" : folder == displayed)
         let security = Self.section("SECURITY CONSIDERATIONS", of: page).joined(separator: " ")
         #expect(security.contains("after \(PreprocessorLimits.standard.timeout.components.seconds) seconds"))
+    }
+
+    @Test("REX PANES documents every peep rex command")
+    func rexPanes() throws {
+        let section = try Self.section("REX PANES", of: ManualPage.finish(Self.generatedSample()))
+        let registered = RexCommand.configuration.subcommands.compactMap { $0.configuration.commandName }
+        #expect(registered.contains("view"))
+        for name in registered {
+            #expect(section.contains { $0.hasPrefix(".It Nm peep Cm rex \(name)") }, "\(name) isn't in REX PANES")
+        }
+        #expect(section.contains(".It Nm peep Cm rex open Oo Fl -new | Fl -replace Oc Ar FILE"))
+        #expect(section.filter { $0.hasPrefix(".Bl") }.count == section.filter { $0 == ".El" }.count)
     }
 
     @Test("text is escaped for mdoc, one sentence per line")
