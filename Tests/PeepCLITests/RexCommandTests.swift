@@ -35,5 +35,19 @@ struct RexCommandTests {
         let help = try #require(try CLIBinary.run(["rex", "--help"]))
         #expect(help.status == 0)
         #expect(help.stdout.contains("view"))
+        let viewHelp = try #require(try CLIBinary.run(["rex", "view", "--help"]))
+        #expect(viewHelp.status == 0)
+        #expect(viewHelp.stdout.contains("status line"))
+        #expect(viewHelp.stdout.contains("Keys:"))
+        #expect(viewHelp.stdout.contains("--theme"))
+    }
+
+    @Test("--theme takes a theme id, trimmed")
+    func themeID() throws {
+        #expect(try RexViewCommand.themeID(nil) == nil)
+        #expect(try RexViewCommand.themeID(" serif ") == "serif")
+        for bad in ["", "  ", "a\u{1B}b", String(repeating: "x", count: 257)] {
+            #expect(throws: CLIError.self) { try RexViewCommand.themeID(bad) }
+        }
     }
 }

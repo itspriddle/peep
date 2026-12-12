@@ -52,14 +52,19 @@ final class PaneConnection {
         return PaneConnection(descriptor: descriptor)
     }
 
+    /// The app's end of the connection is gone.
+    struct Closed: Error {}
+
+    /// Sends `message`. Throws `Closed` when the app is gone, or the protocol's error for a
+    /// message outside its bounds.
     func send(_ message: PaneMessage) throws {
         let frame = try PaneFrame.encode(message)
         var remaining = frame[...]
         while !remaining.isEmpty {
             let written = remaining.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
             if written < 0 {
-                if errno == EINTR { continue }
-                throw PaneProtocolError("The app closed the connection.")
+                if errno == EINTR || errno == EAGAIN { continue }
+                throw Closed()
             }
             remaining = remaining.dropFirst(written)
         }

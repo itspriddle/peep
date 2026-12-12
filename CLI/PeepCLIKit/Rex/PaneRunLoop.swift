@@ -30,8 +30,9 @@ final class PaneRunLoop {
         close(signalPipe.write)
     }
 
-    /// Runs until the viewer quits; returns its failure message, if any.
-    func run() -> String? {
+    /// Runs until the viewer quits, and restores the terminal; how it quit (the caller prints a
+    /// failure's message, now that the terminal is back).
+    func run() -> PaneViewer.Quit {
         installSignals()
         defer { removeSignals() }
         if let quit = carryOut(viewer.start(now: now())) {
@@ -62,9 +63,11 @@ final class PaneRunLoop {
     /// A signal arrived: a resize, or the end.
     private func signalled() -> PaneViewer.Quit? {
         var number: Int32 = 0
-        _ = read(signalPipe.read, &number, MemoryLayout<Int32>.size)
+        guard read(signalPipe.read, &number, MemoryLayout<Int32>.size) == MemoryLayout<Int32>.size else {
+            return nil
+        }
         guard number == SIGWINCH else {
-            return .normal
+            return .signalled(number)
         }
         guard let geometry = terminal.geometry() else {
             return nil
@@ -90,7 +93,7 @@ final class PaneRunLoop {
         do {
             messages = try connection.receive()
         } catch {
-            return .failure("the app sent something unexpected: \(error)")
+            return .failure("Peep sent something unexpected (\(error)); closing the pane")
         }
         guard let messages else {
             return .failure("Peep closed the pane")
@@ -109,21 +112,20 @@ final class PaneRunLoop {
         for message in output.messages {
             do {
                 try connection.send(message)
+            } catch is PaneConnection.Closed {
+                return .failure("lost the connection to Peep (did it quit?)")
             } catch {
-                return .failure("lost the connection to Peep")
+                return .failure("couldn't tell Peep about the pane: \(error)")
             }
         }
         return output.quit
     }
 
-    /// Restores the terminal; the failure message, if any.
-    private func finish(_ quit: PaneViewer.Quit) -> String? {
+    /// Restores the terminal.
+    private func finish(_ quit: PaneViewer.Quit) -> PaneViewer.Quit {
         terminal.write(TerminalModes.exit)
         terminal.restore()
-        if case .failure(let message) = quit {
-            return message
-        }
-        return nil
+        return quit
     }
 
     private func now() -> Double {
