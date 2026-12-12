@@ -246,6 +246,17 @@ lock the build database.
     Tests drive it with `tick()` / `refreshAll()` and `AppTests/Support/FakeRexRunner`. Theme: the client's `themeID`, else
     `Theme.terminal` from its palette, else the default; the document's `peep.theme` doesn't
     apply. `-PeepPaneLaunch YES` skips the launch Open panel once.
+  - `Rex/` (#134, routing): `RexRouter` (`RexRouting`; runs `Contents/Helpers/peep rex open
+    FILE` with `REX_BIN_DIR` and the login shell `PATH`, 20 s limit; `UITestRexRouter` under UI
+    tests) and `RexSettings` (`RexOpensClicksInPanes`, off by default, read on every check so
+    `peep rex setup` applies at once; Settings > Reading's `settings-rex-panes`;
+    `-PeepUITestRexPanes YES`). `DocumentController`: an Open Documents event without Peep
+    parameters whose sender's bundle id starts with `com.superlogical.rex` goes to the router
+    while the setting is on, ends with `CocoaError(.userCancelled)`, and re-activates Rex (never
+    `NSApp.hide`, which would hide the overlays); a failure opens a window. `OpenDocumentsEventLog`
+    records every Open Documents event's `Origin {parameters?, senderPID?}`;
+    `-PeepUITestRexSender YES` treats the next open as Rex's. `Panes/PaneIdleQuit`: a
+    `-PeepPaneLaunch` launch quits 30 s after its last pane disconnects with no window open.
   - `QuickLook/`: `QuickLookConfigurationPublisher` writes `QuickLookConfiguration` to the App
     Group's defaults on launch and on each `ThemeSettings` / `MarkdownSettings` change (custom
     theme files included); off under tests and without a team (`PEEP_APP_GROUP` in
@@ -452,7 +463,12 @@ lock the build database.
   terminal, signals exit 128+N). `TerminalText` makes text printable and measures display
   width (wide characters count 2). Keys do nothing but q/Ctrl-C until `open` is sent. It needs
   `REX_BLOCK`; Rex sets `REX_SESSION` only for interactive shells, so without it the session
-  comes from `rex whoami --json`. Debug only: `PEEP_TEST_PANE_SOCKET`.
+  comes from `rex whoami --json`. Debug only: `PEEP_TEST_PANE_SOCKET`. `open` (#134):
+  `RexOpenCommand` (`peep rex open [--new|--replace] FILE`), `RexOpenTarget` (pure targeting:
+  reuse a pane in the caller's window showing the file, `--replace` the newest pane opened from
+  the caller by splitting it then closing it, else split right 45% through the login shell,
+  never `--shell=none`, which drops `REX_BLOCK`), and `RexCLI` (`rex` by absolute path). Panes
+  are found with `listPanes` → `panes([PaneSummary])`, which `PaneServer` answers.
   `setup` (`RexSetupCommand`, logic in `RexSetup`) writes the app's `RexOpensClicksInPanes`
   (`RexClickRouting.settingKey`, `CFPreferences` in `now.peep.Peep`; the app's store owns the
   setting) and checks the default Markdown app; `--dry-run`. `doctor` (`RexDoctorCommand`,
