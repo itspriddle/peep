@@ -43,6 +43,22 @@ final class PaneOverlayPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    /// Called on each mouse button press in the panel, before the page gets it. The panel never
+    /// becomes key, so Rex doesn't know its pane was clicked: the pane's session makes it Rex's
+    /// focused block (`PanePlacing.focus(_:)`), so the keys typed next reach `peep rex view`.
+    var onPointerDown: (() -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if Self.isPointerDown(event.type) {
+            onPointerDown?()
+        }
+        super.sendEvent(event)
+    }
+
+    static func isPointerDown(_ type: NSEvent.EventType) -> Bool {
+        type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown
+    }
+
     /// The corner radius of the pane body's bottom corners, which the content is clipped to.
     var cornerRadius: CGFloat {
         get { container.layer?.cornerRadius ?? 0 }

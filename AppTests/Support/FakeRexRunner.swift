@@ -30,6 +30,8 @@ final class FakeRexRunner: RexRunning, @unchecked Sendable {
     }
 
     var callCount: Int { lock.withLock { calls.count } }
+    /// Every run's arguments, in order.
+    var runs: [[String]] { lock.withLock { calls } }
     var eventsStarted: Int { lock.withLock { streams.count } }
     var eventsStopped: Int { lock.withLock { stopped } }
 

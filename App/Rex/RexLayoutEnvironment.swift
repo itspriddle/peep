@@ -23,6 +23,8 @@ struct RexLayoutEnvironment {
     var preferences: () -> RexPreferences
     /// Whether Rex is the frontmost app.
     var isRexFrontmost: () -> Bool
+    /// Makes the Rex app active (a click in an overlay while another app was active).
+    var activateRex: () -> Void = {}
     /// The main screen's height, for flipping Core Graphics' coordinates to AppKit's.
     var primaryScreenHeight: () -> Double
     /// The backing scale of the screen showing a rectangle (Core Graphics' coordinates).
@@ -41,6 +43,12 @@ struct RexLayoutEnvironment {
             preferences: { RexPreferencesReader.read() },
             isRexFrontmost: {
                 NSWorkspace.shared.frontmostApplication?.bundleIdentifier?.hasPrefix(RexWindowList.bundlePrefix) == true
+            },
+            activateRex: {
+                NSWorkspace.shared.runningApplications.first {
+                    $0.activationPolicy == .regular
+                        && $0.bundleIdentifier?.hasPrefix(RexWindowList.bundlePrefix) == true
+                }?.activate()
             },
             primaryScreenHeight: { Double(NSScreen.screens.first?.frame.height ?? 0) },
             scale: { rect in

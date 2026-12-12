@@ -335,3 +335,19 @@ extension RexLayoutTracker {
         }
     }
 }
+
+extension RexLayoutTracker {
+    func focus(_ pane: RexPaneID) {
+        guard followers[pane] != nil else {
+            return
+        }
+        if !environment.isRexFrontmost() {
+            environment.activateRex()
+        }
+        // Rex raises its window over the overlay when it activates; the tick orders it back.
+        let runner = environment.runner
+        Task.detached {
+            _ = await runner.run(["focus", pane.block], timeout: .seconds(3))
+        }
+    }
+}

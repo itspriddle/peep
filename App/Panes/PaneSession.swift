@@ -200,6 +200,9 @@ final class PaneSession {
             self?.place(state)
         }
         placing.setOverlayWindow(renderer.window.windowNumber, for: pane)
+        renderer.window.onPointerDown = { [weak self] in
+            self?.placing.focus(pane)
+        }
         visit(URL(filePath: open.file), fragment: nil, line: nil, addsToHistory: true)
     }
 

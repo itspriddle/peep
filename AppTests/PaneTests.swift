@@ -82,6 +82,12 @@ struct PaneTests {
             overlayWindows[pane] = number
         }
 
+        var focused: [RexPaneID] = []
+
+        func focus(_ pane: RexPaneID) {
+            focused.append(pane)
+        }
+
         /// Places the pane, or (nil) hides it with no reason.
         func place(_ pane: RexPaneID, _ placement: PanePlacement?) {
             report(pane, placement.map(PanePlacementState.placed) ?? .hidden(nil))
@@ -149,6 +155,10 @@ struct PaneTests {
         #expect(placing.followed.map(\.pane) == [pane])
         #expect(placing.followed.first?.grid == Self.grid)
         #expect(placing.overlayWindows.values.first == session.renderer?.window.windowNumber)
+        session.renderer?.window.onPointerDown?()
+        #expect(placing.focused == [pane], "a click in the overlay focuses the pane")
+        #expect(PaneOverlayPanel.isPointerDown(.leftMouseDown) && PaneOverlayPanel.isPointerDown(.rightMouseDown))
+        #expect(!PaneOverlayPanel.isPointerDown(.scrollWheel) && !PaneOverlayPanel.isPointerDown(.leftMouseUp))
 
         let resized = PaneGrid(columns: 80, rows: 30, cellWidth: 16, cellHeight: 33)
         session.handle(.resize(resized))

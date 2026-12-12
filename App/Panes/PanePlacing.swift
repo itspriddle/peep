@@ -97,6 +97,9 @@ protocol PanePlacing: AnyObject {
     /// placing calls `onChange` again with the same state whenever that window is no longer
     /// above the pane's Rex window (Rex raised it), so the window orders itself back on top.
     func setOverlayWindow(_ number: Int, for pane: RexPaneID)
+    /// The reader clicked `pane`'s overlay: make it Rex's focused block (and Rex the active
+    /// app), as a click on the pane itself would, so keys reach the pane's `peep rex view`.
+    func focus(_ pane: RexPaneID)
 }
 
 /// Never places a pane: until a tracker is wired in, and for tests that don't need one.
@@ -106,4 +109,5 @@ final class NoPanePlacing: PanePlacing {
     func update(_ pane: RexPaneID, grid: PaneGrid) {}
     func stopFollowing(_ pane: RexPaneID) {}
     func setOverlayWindow(_ number: Int, for pane: RexPaneID) {}
+    func focus(_ pane: RexPaneID) {}
 }
