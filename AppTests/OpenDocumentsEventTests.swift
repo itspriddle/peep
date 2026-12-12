@@ -158,19 +158,34 @@ final class OpenDocumentsEventTests {
         // The temp folder is under /var, a symbolic link to /private/var.
         let other = URL(filePath: url.resolvingSymlinksInPath().path(percentEncoded: false))
         #expect(log.take(for: try file("unrelated.md")) == nil)
-        #expect(log.take(for: other)?.themeID == "github")
+        #expect(log.take(for: other)?.parameters?.themeID == "github")
         #expect(log.take(for: url) == nil)
     }
 
-    @Test("events without Peep's parameters, and other events, aren't recorded")
+    @Test("Peep's direct event isn't recorded")
     func notRecorded() throws {
         let url = try file("plain.md")
         let log = OpenDocumentsEventLog()
-        log.record(event([url], AppOpenParameters()))
         log.record(
             AppOpenEvent.make(
                 files: [url], parameters: AppOpenParameters(themeID: "github"),
                 target: NSAppleEventDescriptor.currentProcess(), kind: .direct))
+        #expect(log.isEmpty)
+    }
+
+    /// #134: Rex sends no parameters, and its clicks are told apart by the sender. Only the
+    /// Apple Event Manager sets an event's sender (an event sent to this process is handled on
+    /// the sending thread, without one), so the sender is recorded directly here.
+    @Test("events without Peep's parameters are recorded, with their sender's process id")
+    func senderPID() throws {
+        let url = try file("sent.md")
+        let log = OpenDocumentsEventLog()
+        let built = event([url], AppOpenParameters())
+        #expect(DocumentController.senderPID(of: built) == nil, "an event built here has no sender")
+        log.record(built)
+        #expect(log.take(for: url) == OpenDocumentsEventLog.Origin(parameters: nil, senderPID: nil))
+        log.record(files: [url], origin: OpenDocumentsEventLog.Origin(parameters: nil, senderPID: 4242))
+        #expect(log.take(for: url) == OpenDocumentsEventLog.Origin(parameters: nil, senderPID: 4242))
         #expect(log.isEmpty)
     }
 }

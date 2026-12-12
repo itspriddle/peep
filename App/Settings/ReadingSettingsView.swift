@@ -6,7 +6,8 @@ import SwiftUI
 /// `setScrollsToChanges(_:)`; the identifiers (`settings-highlight-changes`,
 /// `settings-scroll-to-changes`) are for UI tests. "Bring the window to the front when a file is
 /// saved" changes `RaiseOnChangeSettings` through `setRaisesWindowOnChange(_:)`
-/// (`settings-raise-on-change`).
+/// (`settings-raise-on-change`). "Open Markdown clicked in Rex in a Rex pane" changes
+/// `RexSettings` through `setOpensRexClicksInPanes(_:)` (`settings-rex-panes`, #134).
 struct ReadingSettingsView: View {
     let model: SettingsModel
 
@@ -39,6 +40,16 @@ struct ReadingSettingsView: View {
                 )
                 .accessibilityIdentifier("settings-raise-on-change")
                 note("When a document’s file changes, its window comes to the front and Peep becomes the active app.")
+            }
+            Section {
+                Toggle(
+                    "Open Markdown clicked in Rex in a Rex pane",
+                    isOn: binding(\.opensRexClicksInPanes, model.setOpensRexClicksInPanes)
+                )
+                .accessibilityIdentifier("settings-rex-panes")
+                note(
+                    "A Markdown file you click in a Rex terminal opens in a pane beside it. Other apps still "
+                        + "open windows.")
             }
         }
         .formStyle(.columns)

@@ -143,6 +143,62 @@ struct PaneServerTests {
         try await PaneTests.waitUntil { server.sessions.isEmpty }
     }
 
+    @Test("lists every connection's pane to any connection, newest first")
+    func listPanes() async throws {
+        let server = try Self.makeServer()
+        defer { Self.cleanUp(server) }
+        var changes = 0
+        server.onConnectionsChange = { changes += 1 }
+        let files = try PaneTests.makeFiles()
+        let path = server.socketURL.path(percentEncoded: false)
+        let other = "block:01a2682a-a8a2-7680-bc44-c811d12b0000"
+        func open(_ file: URL, block: String) -> PaneMessage {
+            .open(
+                PaneOpen(
+                    file: file.path(percentEncoded: false), rexBlock: block, rexSession: PaneTests.session,
+                    grid: PaneTests.grid, theme: PaneTheme(isDark: false), opener: PaneTests.opener))
+        }
+        let first = open(files.main, block: PaneTests.block)
+        let second = open(files.other, block: other)
+        // Two panes stay open while a third connection asks for the list and closes.
+        let clients = try await Task.detached { () throws -> [Client] in
+            var clients: [Client] = []
+            for message in [first, second] {
+                let client = try Client(path: path)
+                try client.send(message)
+                while let reply = try client.next() {
+                    if case .state = reply { break }
+                }
+                clients.append(client)
+                // Distinct openedAt times.
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return clients
+        }.value
+        #expect(server.hasConnections)
+        let listed = try await Task.detached { () throws -> PaneMessage? in
+            let client = try Client(path: path)
+            try client.send(.listPanes)
+            return try client.next()
+        }.value
+        guard case .panes(let panes) = listed else {
+            Issue.record("Expected panes, got \(String(describing: listed))")
+            return
+        }
+        #expect(panes.map(\.rexBlock) == [other, PaneTests.block])
+        #expect(panes.map(\.file) == [files.other, files.main].map { $0.path(percentEncoded: false) })
+        #expect(panes.allSatisfy { $0.rexSession == PaneTests.session && $0.opener == PaneTests.opener })
+        #expect(panes[0].openedAt > panes[1].openedAt)
+
+        // The lister's connection never shows a pane, and closes; then the panes close too.
+        try await PaneTests.waitUntil { server.sessions.count == 2 }
+        for client in clients {
+            shutdown(client.descriptor, SHUT_RDWR)
+        }
+        try await PaneTests.waitUntil { !server.hasConnections }
+        #expect(changes >= 6, "each of three connections opened and closed")
+    }
+
     @Test(
         "closes the connection on a broken frame",
         arguments: [

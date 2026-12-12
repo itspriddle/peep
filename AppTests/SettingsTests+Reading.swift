@@ -3,7 +3,7 @@ import Testing
 @testable import PeepApp
 
 /// Settings > Reading: change highlights, the supplemental scroll to the first change, and
-/// bringing the window to the front on save.
+/// bringing the window to the front on save, and opening Rex clicks in panes.
 extension SettingsTests {
     @Test("change highlights and scrolling to changes mirror their store and write through")
     func changeHighlights() {
@@ -30,5 +30,17 @@ extension SettingsTests {
         #expect(model.raisesWindowOnChange)
         raise.isEnabled = false
         #expect(!model.raisesWindowOnChange, "follows changes to the store")
+    }
+
+    @Test("opening Rex clicks in panes mirrors its store and writes through")
+    func rexPanes() {
+        let rex = RexSettings(defaults: defaults, isPersistent: true)
+        let model = model(rexSettings: rex)
+        #expect(!model.opensRexClicksInPanes)
+        model.setOpensRexClicksInPanes(true)
+        #expect(rex.opensClicksInPanes)
+        #expect(model.opensRexClicksInPanes)
+        rex.opensClicksInPanes = false
+        #expect(!model.opensRexClicksInPanes, "follows changes to the store")
     }
 }

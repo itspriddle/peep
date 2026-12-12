@@ -17,7 +17,7 @@ final class SettingsTests: DocumentWindowTestCase {
         zoomSettings: ZoomSettings? = nil, contentWidthSettings: ContentWidthSettings? = nil,
         markdownSettings: MarkdownSettings? = nil, collapsibleSectionsSettings: CollapsibleSectionsSettings? = nil,
         changeHighlightsSettings: ChangeHighlightsSettings? = nil, raiseOnChangeSettings: RaiseOnChangeSettings? = nil,
-        openThemesFolder: (@MainActor () -> Void)? = nil
+        rexSettings: RexSettings? = nil, openThemesFolder: (@MainActor () -> Void)? = nil
     ) -> SettingsModel {
         workspace.setHandler("com.example.other")
         let viewer = DefaultViewer(
@@ -34,6 +34,7 @@ final class SettingsTests: DocumentWindowTestCase {
                 ?? ChangeHighlightsSettings(defaults: defaults, isPersistent: true),
             raiseOnChangeSettings: raiseOnChangeSettings
                 ?? RaiseOnChangeSettings(defaults: defaults, isPersistent: true),
+            rexSettings: rexSettings ?? RexSettings(defaults: defaults, isPersistent: true),
             outlinePreference: OutlinePreference(defaults: defaults, isPersistent: true),
             pinPreference: WindowPinPreference(defaults: defaults, isPersistent: true),
             markdownSettings: markdownSettings ?? MarkdownSettings(defaults: defaults, isPersistent: true),

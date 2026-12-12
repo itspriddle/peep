@@ -40,6 +40,9 @@ final class DocumentController: NSDocumentController {
     /// A file that isn't a handoff opens as usual; a handoff too large or not UTF-8 is deleted
     /// and fails the open with its reason.
     ///
+    /// A file clicked in Rex (an Open Documents event without Peep's parameters whose sender is
+    /// Rex, #134) goes to `rexRouter` while "Open Markdown clicked in Rex in a Rex pane" is on.
+    ///
     /// A file AppKit opens for an Open Documents event that carries Peep's parameters
     /// (`peep --theme`, `--wait` through Launch Services, #67/#69) goes to `eventOpener`, which
     /// applies them. AppKit handles those events itself and never calls the app delegate's
@@ -50,10 +53,15 @@ final class DocumentController: NSDocumentController {
         withContentsOf url: URL, display displayDocument: Bool,
         completionHandler: @escaping (NSDocument?, Bool, (any Error)?) -> Void
     ) {
-        guard displayDocument, let eventOpener,
-            let parameters = eventLog.take(for: url)
-                ?? Self.openDocumentsParameters(NSAppleEventManager.shared().currentAppleEvent)
-        else {
+        let current = NSAppleEventManager.shared().currentAppleEvent
+        let origin = displayDocument ? eventLog.take(for: url) : nil
+        let parameters = origin?.parameters ?? Self.openDocumentsParameters(current)
+        let sender = origin?.senderPID ?? Self.senderPID(of: current)
+        if displayDocument, parameters == nil, isFromRex(sender) {
+            routeToRex(url, sender: sender, completion: completionHandler)
+            return
+        }
+        guard displayDocument, let eventOpener, let parameters else {
             openFile(url, display: displayDocument, completionHandler: completionHandler)
             return
         }
@@ -69,6 +77,64 @@ final class DocumentController: NSDocumentController {
             completion: completionHandler)
     }
 
+    // MARK: Rex (#134)
+
+    /// Opens files clicked in Rex in a Rex pane (`RexRouter`); nil where that's off (hosted
+    /// unit tests set their own).
+    var rexRouter: (any RexRouting)?
+    /// "Open Markdown clicked in Rex in a Rex pane".
+    var rexSettings: RexSettings = .shared
+    /// The bundle id of a running process (tests fake Rex's).
+    var bundleIdentifierOfProcess: @MainActor (pid_t) -> String? = { pid in
+        NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+    }
+    /// `-PeepUITestRexSender YES`: the next open counts as Rex's.
+    private var treatsNextOpenAsFromRex = UITestHooks.treatsNextOpenAsFromRex
+
+    /// Whether an open sent by `senderPID` goes to a Rex pane: the setting is on, there is a
+    /// router, and the sender is Rex (its bundle id starts with `RexRouter.senderBundlePrefix`).
+    private func isFromRex(_ senderPID: pid_t?) -> Bool {
+        guard rexRouter != nil, rexSettings.opensClicksInPanes else {
+            return false
+        }
+        if treatsNextOpenAsFromRex {
+            treatsNextOpenAsFromRex = false
+            return true
+        }
+        guard let senderPID, senderPID > 0, let identifier = bundleIdentifierOfProcess(senderPID) else {
+            return false
+        }
+        return identifier.hasPrefix(RexRouter.senderBundlePrefix)
+    }
+
+    /// Shows `url` in a Rex pane and gives the focus back to Rex (Launch Services activated
+    /// Peep for the event); the open then ends cancelled, which AppKit never presents. When the
+    /// router fails, the file opens in a window as any other open would.
+    private func routeToRex(
+        _ url: URL, sender: pid_t?, completion: @escaping (NSDocument?, Bool, (any Error)?) -> Void
+    ) {
+        guard let router = rexRouter else {
+            openFile(url, display: true, completionHandler: completion)
+            return
+        }
+        // Not `NSApp.hide`: that would hide the panes' overlay windows too.
+        if let sender, let rex = NSRunningApplication(processIdentifier: sender) {
+            rex.activate()
+        }
+        Task { [weak self] in
+            if await router.route(url) {
+                completion(nil, false, CocoaError(.userCancelled))
+                return
+            }
+            guard let self else {
+                completion(nil, false, CocoaError(.userCancelled))
+                return
+            }
+            NSApp.activate()
+            openFile(url, display: true, completionHandler: completion)
+        }
+    }
+
     /// Opens the files of Open Documents events that carry Peep's parameters (the app
     /// delegate's `DocumentOpener`; nil in tests that make their own controller).
     weak var eventOpener: DocumentOpener?
@@ -79,13 +145,28 @@ final class DocumentController: NSDocumentController {
     /// Peep's parameters in `event` when it is a standard Open Documents event (`aevt/odoc`) that
     /// carries any; nil otherwise. (Peep's direct event goes to `DocumentOpener` itself.)
     nonisolated static func openDocumentsParameters(_ event: NSAppleEventDescriptor?) -> AppOpenParameters? {
-        guard let event, event.eventClass == AEEventClass(kCoreEventClass),
-            event.eventID == AEEventID(kAEOpenDocuments)
-        else {
+        guard let event, isOpenDocumentsEvent(event) else {
             return nil
         }
         let parameters = AppOpenParameters(event: event)
         return parameters == AppOpenParameters() ? nil : parameters
+    }
+
+    /// Whether `event` is a standard Open Documents event (`aevt/odoc`).
+    nonisolated static func isOpenDocumentsEvent(_ event: NSAppleEventDescriptor?) -> Bool {
+        event?.eventClass == AEEventClass(kCoreEventClass) && event?.eventID == AEEventID(kAEOpenDocuments)
+    }
+
+    /// The process that sent `event`, when it is an Open Documents event that says
+    /// (`keySenderPIDAttr`, which the Apple Event Manager sets).
+    nonisolated static func senderPID(of event: NSAppleEventDescriptor?) -> pid_t? {
+        guard let event, isOpenDocumentsEvent(event),
+            let attribute = event.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))
+        else {
+            return nil
+        }
+        let pid = attribute.int32Value
+        return pid > 0 ? pid : nil
     }
 
     /// `openDocument(withContentsOf:display:completionHandler:)` without Peep's event
