@@ -11,8 +11,9 @@ import Foundation
 ///    `failure`). It sends `overlay` whenever the window starts or stops covering the pane.
 /// 3. The client sends `resize` and `theme` as the terminal changes, and a `command` for each
 ///    key the reader presses (the mouse goes straight to the app's window). `status` comes back
-///    for the status line. `queryState` gets `state` (a connection may send only that, then
-///    close: `peep rex open` asks each pane what it shows).
+///    for the status line. `queryState` gets `state` for the connection's own pane.
+///    `listPanes` gets `panes`, every open pane (a connection may send only that, then close:
+///    `peep rex open` finds the pane already showing a file with it).
 /// 4. Either side closes the socket to end the pane; the app then closes the pane's window and
 ///    document.
 public enum PaneConversation {

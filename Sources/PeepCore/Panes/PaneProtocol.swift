@@ -18,8 +18,11 @@ public enum PaneMessage: Sendable, Equatable, Codable {
     case theme(PaneTheme)
     /// A key the reader pressed in the pane.
     case command(PaneCommand)
-    /// Ask for `state` (used by `peep rex open` to find the pane showing a file).
+    /// Ask for `state`: what this connection's pane shows.
     case queryState
+    /// Ask for `panes`: every pane the app shows, on any connection (`peep rex open` finds the
+    /// pane already showing a file with it, #134). A connection may send only this, then close.
+    case listPanes
 
     // App to client.
 
@@ -34,6 +37,9 @@ public enum PaneMessage: Sendable, Equatable, Codable {
     case status(String?)
     /// The pane can't show anything (unreadable file, an app error); the client shows it.
     case failure(String)
+    /// The answer to `listPanes`: one entry per open pane, newest first, at most
+    /// `PaneLimits.maximumPanes`.
+    case panes([PaneSummary])
 }
 
 public struct PaneOpen: Sendable, Equatable, Codable {
@@ -135,6 +141,26 @@ public struct PaneState: Sendable, Equatable, Codable {
     public init(file: String, title: String, openedAt: Double, opener: String?) {
         self.file = file
         self.title = title
+        self.openedAt = openedAt
+        self.opener = opener
+    }
+}
+
+/// One open pane, as `listPanes` lists it: where it is in Rex, what it shows, and who asked for
+/// it (`peep rex open`'s reuse and `--replace` rules, #134).
+public struct PaneSummary: Sendable, Equatable, Codable {
+    public var rexBlock: String
+    public var rexSession: String
+    public var file: String
+    /// When the pane opened, seconds since 1970.
+    public var openedAt: Double
+    /// The Rex block that asked for the pane (`PaneOpen.opener`).
+    public var opener: String?
+
+    public init(rexBlock: String, rexSession: String, file: String, openedAt: Double, opener: String?) {
+        self.rexBlock = rexBlock
+        self.rexSession = rexSession
+        self.file = file
         self.openedAt = openedAt
         self.opener = opener
     }

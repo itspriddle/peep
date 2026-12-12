@@ -87,6 +87,11 @@ public struct RexSessionView: Sendable, Equatable, Decodable {
         return ids
     }
 
+    /// The window holding `block`, in any layer.
+    public func window(containing block: String) -> Window? {
+        windows.first { $0.contains(block) }
+    }
+
     /// The active window.
     public var activeWindow: Window? {
         windows.first { $0.id == activeWindowID }
@@ -132,6 +137,14 @@ extension RexSessionView.Window {
 
     func contains(_ block: String) -> Bool {
         layers.contains { $0.rects[block] != nil || $0.blockIDs.contains(block) }
+    }
+
+    /// Every block in the window, in any layer.
+    public var blockIDs: Set<String> {
+        layers.reduce(into: Set<String>()) { ids, layer in
+            ids.formUnion(layer.blockIDs)
+            ids.formUnion(layer.rects.keys)
+        }
     }
 }
 

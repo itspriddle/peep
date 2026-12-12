@@ -285,7 +285,7 @@ struct PaneViewer {
                 statusMessage = text
                 output.terminal += statusLine()
             }
-        case .open, .resize, .theme, .command, .queryState:
+        case .open, .resize, .theme, .command, .queryState, .listPanes, .panes:
             break
         }
         return output

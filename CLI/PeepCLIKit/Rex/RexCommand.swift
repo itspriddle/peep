@@ -12,7 +12,7 @@ public struct RexCommand: AsyncParsableCommand {
         commandName: "peep rex",
         abstract: "Show Markdown in Rex terminal panes.",
         discussion: "Run in a pane of Rex (https://www.superlogical.com/rex), the terminal multiplexer.",
-        subcommands: [RexViewCommand.self]
+        subcommands: [RexViewCommand.self, RexOpenCommand.self]
     )
 
     public init() {}
@@ -76,22 +76,13 @@ struct RexViewCommand: AsyncParsableCommand {
 
     /// Runs the pane; the exit status (nonzero after a signal).
     private func view() async throws(CLIError) -> Int32 {
-        let url = URL(filePath: file, relativeTo: URL.currentDirectory()).standardizedFileURL
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isDirectory),
-            !isDirectory.boolValue, FileManager.default.isReadableFile(atPath: url.path(percentEncoded: false))
-        else {
-            throw CLIError("\(file): no such readable file", status: ExitStatus.noInput)
-        }
-        let path = url.path(percentEncoded: false)
-        guard path.utf8.count <= PaneLimits.maximumPath else {
-            throw CLIError("\(file): the path is too long", status: ExitStatus.usage)
-        }
+        let path = try Self.checkedFile(file)
         let themeID = try Self.themeID(theme)
         let terminal = try TerminalSession()
         guard let pane = Self.rexPane() else {
             throw CLIError(
-                "peep rex view runs in a Rex pane (REX_BLOCK isn't set, or Rex didn't name its session); use peep FILE for a window",
+                "peep rex view runs in a Rex pane (REX_BLOCK isn't set, or Rex didn't name its session); "
+                    + "use peep FILE for a window",
                 status: ExitStatus.usage)
         }
         if let opener {
@@ -117,6 +108,23 @@ struct RexViewCommand: AsyncParsableCommand {
         }
     }
 
+    /// `file`'s absolute path, when it is a readable file (not a folder) whose path fits the
+    /// pane protocol.
+    static func checkedFile(_ file: String) throws(CLIError) -> String {
+        let url = URL(filePath: file, relativeTo: URL.currentDirectory()).standardizedFileURL
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isDirectory),
+            !isDirectory.boolValue, FileManager.default.isReadableFile(atPath: url.path(percentEncoded: false))
+        else {
+            throw CLIError("\(file): no such readable file", status: ExitStatus.noInput)
+        }
+        let path = url.path(percentEncoded: false)
+        guard path.utf8.count <= PaneLimits.maximumPath else {
+            throw CLIError("\(file): the path is too long", status: ExitStatus.usage)
+        }
+        return path
+    }
+
     /// `--theme`'s id, trimmed; nil without one.
     static func themeID(_ value: String?) throws(CLIError) -> String? {
         guard let value else {
@@ -131,7 +139,7 @@ struct RexViewCommand: AsyncParsableCommand {
 
     /// The app's connection. Debug builds only: `PEEP_TEST_PANE_SOCKET` names a socket to use
     /// instead (the end-to-end tests' fake app), and nothing is launched.
-    private static func connect() async throws(CLIError) -> PaneConnection {
+    static func connect() async throws(CLIError) -> PaneConnection {
         #if DEBUG
             if let path = ProcessInfo.processInfo.environment["PEEP_TEST_PANE_SOCKET"] {
                 guard let connection = try PaneConnection.connect(to: path) else {
@@ -163,37 +171,11 @@ struct RexViewCommand: AsyncParsableCommand {
         return RexPaneID(block: block, session: session)
     }
 
-    /// `rex whoami --json`'s session, when it answers for `block`. `rex` is `REX_BIN_DIR`'s
-    /// (Rex sets it in every pane), else the first on `PATH`.
+    /// `rex whoami --json`'s session, when it answers for `block` (`RexCLI`'s `rex`).
     static func askRexForSession(block: String, environment: [String: String]) -> String? {
-        let folders =
-            [environment["REX_BIN_DIR"]].compactMap(\.self)
-            + (environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        guard
-            let rex = folders.lazy.filter({ $0.hasPrefix("/") }).map({ URL(filePath: $0).appending(path: "rex") })
-                .first(where: { FileManager.default.isExecutableFile(atPath: $0.path(percentEncoded: false)) })
-        else {
+        guard let whoAmI = RexCLI(environment: environment)?.whoAmI(), whoAmI.blockID == block else {
             return nil
         }
-        let process = Process()
-        process.executableURL = rex
-        process.arguments = ["--timeout", "3s", "whoami", "--json"]
-        process.environment = environment
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        guard (try? process.run()) != nil else {
-            return nil
-        }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0, data.count < 1 << 20,
-            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            object["block_id"] as? String == block
-        else {
-            return nil
-        }
-        return object["session_id"] as? String
+        return whoAmI.sessionID
     }
 }
