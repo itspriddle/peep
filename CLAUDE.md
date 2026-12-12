@@ -146,7 +146,18 @@ lock the build database.
     checked before buffering), `PaneLimits`, and `validate()`, which both sides run on every
     message (absolute paths, Rex ids as `block:`/`session:` plus hex, grid bounds).
     `PaneConversation`: the socket path, the hidden launch, the conversation's order.
-  - `Rex/`: `RexPaneID` (a pane's block and session, M8).
+  - `Rex/` (M8): `RexPaneID` (a pane's block and session) and the pane layout math, all pure
+    and tested from `Tests/PeepCoreTests/Fixtures/rex` (real `rex` output): `RexSessionView`
+    (decodes `session.view`; `placement(of:)` is a block's fractional rect, or why it's hidden:
+    inactive window, zoomed, minimized, missing), `RexBlockSize` (`block call size`;
+    `isDisplayed` means some client shows it) and `RexEvent` (an events line's session),
+    `RexChromeInsets` (Rex's `Workspace.*` preferences with rexweb's numbers, then Peep's
+    `PeepRexInsets` defaults override), `RexPaneGeometry` (the body in Core Graphics
+    coordinates, then the overlay frame: the grid less its last row, or the body less one cell
+    when the grid doesn't fit, which means another Rex client owns the block; rounded inward,
+    flipped to AppKit), and `RexWindowMatching` (`RexWindow`; title, then a pairing learned
+    from `Workspace.lastFocusedSession`, then the one unpaired window or a grid score; never
+    relies on titles, which need Screen Recording).
   - `AppOpening/`: what the CLI and the app agree on (M5; untrusted on the app's side).
     `AppOpenEvent` builds and reads the Open Documents event and its parameters
     (`AppOpenParameters`: `PepT` theme, `PepW` wait token in `+Wait`, with the
@@ -207,9 +218,26 @@ lock the build database.
     with live reload, as a `DocumentContentObserver`; history, links (`follow(_:)`), find,
     zoom, pop out; every page step queued in order; `state` after each page shown, `overlay`
     when the window starts or stops covering the pane), `PaneRenderer` (a
-    `WebViewCoordinator` in a borderless window, moved by `place(_:)`), and `PanePlacing`
-    (follows a pane and reports its `PanePlacement`, nil while it isn't on screen;
-    `NoPanePlacing` until the tracker exists). Theme: the client's `themeID`, else
+    `WebViewCoordinator` in a `PaneOverlayPanel`, moved by `place(_:)`, which orders it
+    above the Rex window on every call), and `PanePlacing` (follows a pane and reports its
+    `PanePlacement`, nil while it isn't on screen, and again when Rex raises its window over
+    the overlay; `RexLayoutTracker` in the app, fakes in tests). `PaneOverlayPanel` is a
+    borderless `.nonactivatingPanel` that is never key or main (Rex keeps the keyboard; keys
+    arrive as `command`s), clipped to the bottom `cornerRadius`, filled with the theme
+    background. Its web view sets `DocumentWebView.acceptsEveryFirstMouse` and
+    `tracksMouseWhileInactive` (WebKit's own tracking area follows the key window only);
+    windows leave both off. The coordinator's `linkFollower` (every followed link) and
+    `linkHoverHandler` are the pane's hooks, nil for windows. `PaneSession+Commands`: scroll
+    keys through `peep.scrollPage`, copy through `peep.selection` to the injectable
+    `pasteboard`; links leaving Peep through the injectable `opensOutside`.
+  - `Rex/` (M8): `RexRunning` / `RexCLI` (an actor; Rex Server.app's own `rex`, else the
+    login shell `PATH`, found on first use; `run(_:timeout:)` and line-streamed `events()`),
+    `RexLayoutEnvironment` (every outside input as closures: windows, window order,
+    preferences, screens, clock; `.live()`), and `RexLayoutTracker: PanePlacing` (runs only
+    while panes are followed: `rex events` restarted after 2 s, `session.view` and
+    `block call size` off main, coalesced per session, a 1 s fallback; a 60 Hz tick, with
+    preferences and pairing at 5 Hz; hidden for a 0.4 s settle after the layout changes).
+    Tests drive it with `tick()` / `refreshAll()` and `AppTests/Support/FakeRexRunner`. Theme: the client's `themeID`, else
     `Theme.terminal` from its palette, else the default; the document's `peep.theme` doesn't
     apply. `-PeepPaneLaunch YES` skips the launch Open panel once.
   - `QuickLook/`: `QuickLookConfigurationPublisher` writes `QuickLookConfiguration` to the App
@@ -414,8 +442,11 @@ lock the build database.
   `TerminalInputParser` (untrusted input to `TerminalEvent`s), `TerminalModes` (no mouse
   modes: the mouse goes to the app's window), and the I/O: `TerminalSession` (raw mode),
   `PaneConnection` (the app's socket, launching it hidden), `PaneRunLoop` (`poll` on the
-  terminal, the socket, and a signal pipe). It needs `REX_BLOCK` and `REX_SESSION`. Debug
-  only: `PEEP_TEST_PANE_SOCKET`.
+  terminal, the socket, and a signal pipe; returns `PaneViewer.Quit` after restoring the
+  terminal, signals exit 128+N). `TerminalText` makes text printable and measures display
+  width (wide characters count 2). Keys do nothing but q/Ctrl-C until `open` is sent. It needs
+  `REX_BLOCK`; Rex sets `REX_SESSION` only for interactive shells, so without it the session
+  comes from `rex whoami --json`. Debug only: `PEEP_TEST_PANE_SOCKET`.
 - `Tests/PeepCLITests`: CLI tests under `swift test`. `CLIHarness.run` parses and runs the command
   in-process against a fake `CLIEnvironment` (captured streams, `RecordingAppOpener`);
   `CLIBinary.run` runs the built `peep` with stdin and captures stdout, stderr, and the status.
