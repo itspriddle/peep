@@ -128,16 +128,23 @@ struct RexViewEndToEndTests {
     func outsideRex() throws {
         let run = try RexViewRun(inRex: false)
         defer { run.stop() }
-        try run.terminal.waitFor("peep: peep rex view runs in a Rex pane (REX_BLOCK and REX_SESSION aren't set)")
+        try run.terminal.waitFor("peep: peep rex view runs in a Rex pane (REX_BLOCK isn't set")
         #expect(try run.waitForExit() == ExitStatus.usage)
 
         var environment = ProcessInfo.processInfo.environment
         environment["REX_BLOCK"] = nil
         environment["REX_SESSION"] = nil
-        #expect(RexViewCommand.rexPane(environment: environment) == nil)
+        #expect(RexViewCommand.rexPane(environment: environment) { _, _ in Self.session } == nil)
         environment["REX_BLOCK"] = Self.block
         environment["REX_SESSION"] = Self.session
         #expect(RexViewCommand.rexPane(environment: environment) == RexPaneID(block: Self.block, session: Self.session))
+        // Rex sets REX_SESSION only for interactive shells: then Rex is asked.
+        environment["REX_SESSION"] = nil
+        #expect(
+            RexViewCommand.rexPane(environment: environment) { block, _ in block == Self.block ? Self.session : nil }
+                == RexPaneID(block: Self.block, session: Self.session))
+        #expect(RexViewCommand.rexPane(environment: environment) { _, _ in nil } == nil)
+        #expect(RexViewCommand.rexPane(environment: environment) { _, _ in "not-a-session" } == nil)
     }
 }
 

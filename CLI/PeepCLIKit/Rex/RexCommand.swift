@@ -91,7 +91,7 @@ struct RexViewCommand: AsyncParsableCommand {
         let terminal = try TerminalSession()
         guard let pane = Self.rexPane() else {
             throw CLIError(
-                "peep rex view runs in a Rex pane (REX_BLOCK and REX_SESSION aren't set); use peep FILE for a window",
+                "peep rex view runs in a Rex pane (REX_BLOCK isn't set, or Rex didn't name its session); use peep FILE for a window",
                 status: ExitStatus.usage)
         }
         if let opener {
@@ -144,13 +144,56 @@ struct RexViewCommand: AsyncParsableCommand {
         return try await PaneConnection.connect(toAppAt: app, home: FileManager.default.homeDirectoryForCurrentUser)
     }
 
-    /// The Rex pane this runs in: `REX_BLOCK` and `REX_SESSION`, which Rex sets in every pane.
-    static func rexPane(environment: [String: String] = ProcessInfo.processInfo.environment) -> RexPaneID? {
-        guard let block = environment["REX_BLOCK"], block.hasPrefix("block:"),
-            let session = environment["REX_SESSION"], session.hasPrefix("session:")
-        else {
+    /// The Rex pane this runs in: `REX_BLOCK`, which Rex sets for every pane's program, and
+    /// `REX_SESSION`. Rex sets that one only for interactive shells, so without it the session
+    /// comes from `rex whoami` (`sessionOfBlock`), which names the block it answers for.
+    static func rexPane(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        sessionOfBlock: (_ block: String, _ environment: [String: String]) -> String? = askRexForSession
+    ) -> RexPaneID? {
+        guard let block = environment["REX_BLOCK"], block.hasPrefix("block:") else {
+            return nil
+        }
+        if let session = environment["REX_SESSION"], session.hasPrefix("session:") {
+            return RexPaneID(block: block, session: session)
+        }
+        guard let session = sessionOfBlock(block, environment), session.hasPrefix("session:") else {
             return nil
         }
         return RexPaneID(block: block, session: session)
+    }
+
+    /// `rex whoami --json`'s session, when it answers for `block`. `rex` is `REX_BIN_DIR`'s
+    /// (Rex sets it in every pane), else the first on `PATH`.
+    static func askRexForSession(block: String, environment: [String: String]) -> String? {
+        let folders =
+            [environment["REX_BIN_DIR"]].compactMap(\.self)
+            + (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        guard
+            let rex = folders.lazy.filter({ $0.hasPrefix("/") }).map({ URL(filePath: $0).appending(path: "rex") })
+                .first(where: { FileManager.default.isExecutableFile(atPath: $0.path(percentEncoded: false)) })
+        else {
+            return nil
+        }
+        let process = Process()
+        process.executableURL = rex
+        process.arguments = ["--timeout", "3s", "whoami", "--json"]
+        process.environment = environment
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        guard (try? process.run()) != nil else {
+            return nil
+        }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0, data.count < 1 << 20,
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            object["block_id"] as? String == block
+        else {
+            return nil
+        }
+        return object["session_id"] as? String
     }
 }
