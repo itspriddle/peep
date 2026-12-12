@@ -182,6 +182,7 @@ final class PaneSession {
         placing.follow(pane, grid: open.grid) { [weak self] placement in
             self?.place(placement)
         }
+        placing.setOverlayWindow(renderer.window.windowNumber, for: pane)
         visit(URL(filePath: open.file), fragment: nil, line: nil, addsToHistory: true)
     }
 

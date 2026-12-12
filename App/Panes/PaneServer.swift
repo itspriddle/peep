@@ -35,11 +35,13 @@ final class PaneServer {
             }
     }
 
-    /// This app's server: the socket for `Bundle.main`'s path in the user's home.
+    /// This app's server: the socket for `Bundle.main`'s path in the user's home, with panes
+    /// placed by following the real Rex (`RexLayoutTracker`, idle until a pane opens).
     static func forThisApp() -> PaneServer {
         PaneServer(
             socketURL: PaneConversation.socketURL(
-                home: FileManager.default.homeDirectoryForCurrentUser, app: Bundle.main.bundleURL))
+                home: FileManager.default.homeDirectoryForCurrentUser, app: Bundle.main.bundleURL),
+            placing: RexLayoutTracker(environment: .live()))
     }
 
     /// The sessions of open connections (for tests).

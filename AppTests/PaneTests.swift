@@ -61,6 +61,7 @@ struct PaneTests {
         var followed: [(pane: RexPaneID, grid: PaneGrid)] = []
         var updates: [(pane: RexPaneID, grid: PaneGrid)] = []
         var stopped: [RexPaneID] = []
+        var overlayWindows: [RexPaneID: Int] = [:]
         private var handlers: [RexPaneID: @MainActor (PanePlacement?) -> Void] = [:]
 
         func follow(_ pane: RexPaneID, grid: PaneGrid, onChange: @escaping @MainActor (PanePlacement?) -> Void) {
@@ -75,6 +76,10 @@ struct PaneTests {
         func stopFollowing(_ pane: RexPaneID) {
             stopped.append(pane)
             handlers[pane] = nil
+        }
+
+        func setOverlayWindow(_ number: Int, for pane: RexPaneID) {
+            overlayWindows[pane] = number
         }
 
         func place(_ pane: RexPaneID, _ placement: PanePlacement?) {
@@ -138,6 +143,7 @@ struct PaneTests {
         let pane = RexPaneID(block: Self.block, session: Self.session)
         #expect(placing.followed.map(\.pane) == [pane])
         #expect(placing.followed.first?.grid == Self.grid)
+        #expect(placing.overlayWindows.values.first == session.renderer?.window.windowNumber)
 
         let resized = PaneGrid(columns: 80, rows: 30, cellWidth: 16, cellHeight: 33)
         session.handle(.resize(resized))

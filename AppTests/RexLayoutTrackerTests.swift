@@ -35,12 +35,14 @@ struct RexLayoutTrackerTests {
         var windows = [RexLayoutTrackerTests.rexWindow]
         var preferences = RexPreferences(insets: .standard, focusedSession: RexLayoutTrackerTests.session)
         var isRexFrontmost = false
+        var order: [Int] = []
         var placements: [RexPaneID: [PanePlacement?]] = [:]
         lazy var tracker = RexLayoutTracker(environment: environment)
 
         var environment: RexLayoutEnvironment {
             var environment = RexLayoutEnvironment(
-                runner: rex, windows: { [unowned self] in windows }, preferences: { [unowned self] in preferences },
+                runner: rex, windows: { [unowned self] in windows }, windowOrder: { [unowned self] in order },
+                preferences: { [unowned self] in preferences },
                 isRexFrontmost: { [unowned self] in isRexFrontmost }, primaryScreenHeight: { 1000 }, scale: { _ in 2 },
                 now: { [unowned self] in now })
             environment.eventsRestartDelay = .zero
@@ -98,6 +100,25 @@ struct RexLayoutTrackerTests {
         harness.tracker.stopFollowing(Self.middle)
     }
 
+    @Test("when Rex raises its window over the overlay, the same placement is reported again")
+    func restacks() async throws {
+        let harness = try Harness()
+        await harness.follow(Self.middle)
+        harness.tracker.setOverlayWindow(7, for: Self.middle)
+        harness.order = [7, 42]
+        harness.settle()
+        #expect(harness.placements[Self.middle]?.count == 1)
+        harness.tracker.tick()
+        #expect(harness.placements[Self.middle]?.count == 1, "still above Rex: nothing to do")
+        harness.order = [42, 7]
+        harness.tracker.tick()
+        #expect(harness.placements[Self.middle]?.count == 2)
+        #expect(harness.placements[Self.middle]?.last == harness.placements[Self.middle]?.first)
+        #expect(RexLayoutTracker.isOrdered(7, above: 42, in: [99, 42]) == false, "an overlay not on screen")
+        #expect(RexLayoutTracker.isOrdered(7, above: 42, in: [7, 99]), "no Rex window: nothing to fix")
+        harness.tracker.stopFollowing(Self.middle)
+    }
+
     @Test("moving the Rex window moves the overlay at once; changing the chrome settles first")
     func moves() async throws {
         let harness = try Harness()
@@ -128,8 +149,9 @@ struct RexLayoutTrackerTests {
         harness.settle()
         #expect(harness.last(Self.left)??.frame.width == 288)
         // The floating pane: area (100, 88, 1200, 762), its card inset 2, its header 36: body
-        // (342, 278.4, 596, 341), rounded inward.
-        #expect(harness.last(Self.lower)??.frame == NSRect(x: 342, y: 1000 - 619, width: 288, height: 619 - 279))
+        // (342, 278.4, 596, 341), rounded inward. The test grid is far bigger than that body, so
+        // it counts as another client's: the body less one cell (16.5 pt).
+        #expect(harness.last(Self.lower)??.frame == NSRect(x: 342, y: 1000 - 602, width: 596, height: 602 - 279))
 
         try await harness.useView("minimized")
         harness.tracker.tick()

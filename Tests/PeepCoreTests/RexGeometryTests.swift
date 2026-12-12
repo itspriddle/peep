@@ -120,7 +120,21 @@ struct RexPaneGeometryTests {
         #expect(frame == CGRect(x: 704, y: 175, width: 584, height: 693))
         let onePoint = RexPaneGeometry.overlayFrame(body: body, grid: grid, scale: 1, primaryScreenHeight: 1000)
         #expect(
-            onePoint == CGRect(x: 704, y: 158, width: 588, height: 710), "a grid bigger than the body stays inside it")
+            onePoint == CGRect(x: 704, y: 191, width: 588, height: 677),
+            "a grid that doesn't fit is another client's: the body less one cell")
+    }
+
+    @Test("a grid owned by another Rex client (bigger than this body) sizes only the status row")
+    func foreignGrid() {
+        // The live case: a remote client's 145×59 grid over a local 897.6×750 body.
+        let body = CGRect(x: 375, y: 112, width: 897.6, height: 750)
+        let grid = PaneGrid(columns: 145, rows: 59, cellWidth: 16, cellHeight: 33)
+        let frame = RexPaneGeometry.overlayFrame(body: body, grid: grid, scale: 2, primaryScreenHeight: 1440)
+        #expect(frame == CGRect(x: 375, y: 1440 - 845, width: 897, height: 845 - 112))
+        // Within a cell of the body it's this client's: sized by the grid.
+        let close = PaneGrid(columns: 112, rows: 46, cellWidth: 16, cellHeight: 33)
+        let fitted = RexPaneGeometry.overlayFrame(body: body, grid: close, scale: 2, primaryScreenHeight: 1440)
+        #expect(fitted == CGRect(x: 375, y: 1440 - 854, width: 896, height: 854 - 112))
     }
 
     @Test("without cell sizes the overlay is the body less one row")
@@ -136,7 +150,7 @@ struct RexPaneGeometryTests {
         let body = CGRect(x: 342, y: 278.4, width: 596, height: 341)
         let grid = PaneGrid(columns: 200, rows: 100, cellWidth: 16, cellHeight: 33)
         let frame = RexPaneGeometry.overlayFrame(body: body, grid: grid, scale: 2, primaryScreenHeight: 900)
-        #expect(frame == CGRect(x: 342, y: 900 - 619, width: 596, height: 619 - 279))
+        #expect(frame == CGRect(x: 342, y: 900 - 602, width: 596, height: 602 - 279))
         #expect(
             RexPaneGeometry.overlayFrame(
                 body: CGRect(x: 0, y: 0, width: 19, height: 400), grid: grid, scale: 2, primaryScreenHeight: 900) == nil

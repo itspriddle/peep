@@ -16,6 +16,9 @@ struct RexLayoutEnvironment {
     var runner: any RexRunning
     /// Rex's windows on screen, front to back.
     var windows: () -> [RexWindow]
+    /// Every window on screen in the normal layer, front to back (window numbers): whether an
+    /// overlay is still above its Rex window.
+    var windowOrder: () -> [Int] = { [] }
     /// Rex's preferences, plus the reader's `PeepRexInsets` corrections.
     var preferences: () -> RexPreferences
     /// Whether Rex is the frontmost app.
@@ -34,7 +37,8 @@ struct RexLayoutEnvironment {
     /// The real Rex, window server, preferences, and screens.
     static func live(runner: any RexRunning = RexCLI()) -> RexLayoutEnvironment {
         RexLayoutEnvironment(
-            runner: runner, windows: RexWindowList.onScreen, preferences: { RexPreferencesReader.read() },
+            runner: runner, windows: RexWindowList.onScreen, windowOrder: RexWindowList.order,
+            preferences: { RexPreferencesReader.read() },
             isRexFrontmost: {
                 NSWorkspace.shared.frontmostApplication?.bundleIdentifier?.hasPrefix(RexWindowList.bundlePrefix) == true
             },
@@ -61,6 +65,16 @@ enum RexWindowList {
             return []
         }
         return list.compactMap(window(from:))
+    }
+
+    static func order() -> [Int] {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        return list.compactMap { entry in
+            (entry[kCGWindowLayer as String] as? Int ?? 0) == 0 ? entry[kCGWindowNumber as String] as? Int : nil
+        }
     }
 
     /// A Rex main window from one window server entry: owner Rex, the normal layer, big enough.

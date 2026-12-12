@@ -58,8 +58,10 @@ public enum RexPaneGeometry {
     /// The overlay's frame in AppKit's screen coordinates (origin at the bottom left of the main
     /// screen, `primaryScreenHeight` tall), or nil when the body is too small. With cell sizes,
     /// it's the grid's size in points (device pixels over `scale`) less the last row, from the
-    /// body's top left; without them, the body less one row's worth of its height. Either way
-    /// it stays within the body, rounded inward to whole points.
+    /// body's top left; without them, the body less one row's worth of its height. A grid that
+    /// doesn't fit the body (more than a cell over: it's another Rex client's, the one that owns
+    /// the block) sizes nothing but the row: the body less one cell. Either way it stays within
+    /// the body, rounded inward to whole points.
     public static func overlayFrame(
         body: CGRect, grid: PaneGrid, scale: Double, primaryScreenHeight: Double
     ) -> CGRect? {
@@ -71,10 +73,16 @@ public enum RexPaneGeometry {
         var right = body.maxX.rounded(.down)
         var bottom = body.maxY.rounded(.down)
         if grid.cellWidth > 0, grid.cellHeight > 0, scale > 0 {
-            let width = Double(grid.columns * grid.cellWidth) / scale
-            let height = Double((grid.rows - 1) * grid.cellHeight) / scale
-            right = min(right, (body.minX + width).rounded(.down))
-            bottom = min(bottom, (body.minY + height).rounded(.down))
+            let cellWidth = Double(grid.cellWidth) / scale
+            let cellHeight = Double(grid.cellHeight) / scale
+            let width = Double(grid.columns) * cellWidth
+            let height = Double(grid.rows - 1) * cellHeight
+            if width > body.width + cellWidth || height > body.height + cellHeight {
+                bottom = min(bottom, (body.maxY - cellHeight).rounded(.down))
+            } else {
+                right = min(right, (body.minX + width).rounded(.down))
+                bottom = min(bottom, (body.minY + height).rounded(.down))
+            }
         } else {
             let row = body.height / Double(grid.rows)
             bottom = min(bottom, (body.maxY - row).rounded(.down))

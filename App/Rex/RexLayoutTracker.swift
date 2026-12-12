@@ -37,6 +37,8 @@ final class RexLayoutTracker: PanePlacing {
         var placement: PanePlacement?
         var layout: LayoutKey?
         var settledAt = -TimeInterval.infinity
+        /// The window laid over the pane, once the session says.
+        var overlayWindow: Int?
     }
 
     /// What, changed, means Rex is moving the pane: wait for it to settle.
@@ -66,6 +68,10 @@ final class RexLayoutTracker: PanePlacing {
 
     func update(_ pane: RexPaneID, grid: PaneGrid) {
         followers[pane]?.grid = grid
+    }
+
+    func setOverlayWindow(_ number: Int, for pane: RexPaneID) {
+        followers[pane]?.overlayWindow = number
     }
 
     func stopFollowing(_ pane: RexPaneID) {
@@ -209,6 +215,7 @@ final class RexLayoutTracker: PanePlacing {
                 refresh(session)
             }
         }
+        var order: [Int]?
         for pane in Array(followers.keys) {
             guard var follower = followers[pane] else {
                 continue
@@ -219,8 +226,27 @@ final class RexLayoutTracker: PanePlacing {
             followers[pane] = follower
             if changed {
                 follower.onChange(placement)
+            } else if let placement, let overlay = follower.overlayWindow {
+                // Rex raised its window over the overlay (it activated, or a click): order it back.
+                let current = order ?? environment.windowOrder()
+                order = current
+                if !Self.isOrdered(overlay, above: placement.rexWindowNumber, in: current) {
+                    follower.onChange(placement)
+                }
             }
         }
+    }
+
+    /// Whether `overlay` is in front of `rexWindow` in a front-to-back window list. A list
+    /// without the Rex window says nothing (it may have just closed).
+    static func isOrdered(_ overlay: Int, above rexWindow: Int, in order: [Int]) -> Bool {
+        guard let rex = order.firstIndex(of: rexWindow) else {
+            return true
+        }
+        guard let mine = order.firstIndex(of: overlay) else {
+            return false
+        }
+        return mine < rex
     }
 
     private func place(_ pane: RexPaneID, _ follower: inout Follower, windows: [RexWindow], now: TimeInterval)
