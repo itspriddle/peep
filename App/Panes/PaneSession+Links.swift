@@ -5,9 +5,10 @@ import PeepCore
 extension PaneSession {
     // MARK: Links
 
-    /// Follows a link the reader clicked in the pane's page: Markdown files open in the pane
-    /// (with back and forward), anchors scroll, web links go to the browser.
-    func follow(_ url: URL) {
+    /// Follows a link the reader clicked in the pane's page (`WebViewCoordinator.linkFollower`):
+    /// Markdown files open in the pane (with back and forward), anchors scroll, web links go to
+    /// the browser (in the background for a Command-click or middle-click, `.newTab`).
+    func follow(_ url: URL, opening: LinkOpening = .normal) {
         guard let coordinator = renderer?.coordinator else {
             return
         }
@@ -37,15 +38,53 @@ extension PaneSession {
                 send(.status("UI test: would show in Finder: \(file.path(percentEncoded: false))"))
                 return
             }
-            NSWorkspace.shared.activateFileViewerSelecting([file])
+            opensOutside(.reveal(file))
         case .openExternal(let url):
             guard UITestHooks.opensLinksOutsideApp else {
                 send(.status(Self.clipped("UI test: would open \(url.absoluteString)")))
                 return
             }
-            NSWorkspace.shared.open(url)
+            opensOutside(.open(url, activates: opening == .normal))
         case .blocked:
             send(.status(LinkPolicy.statusText(for: action)))
+        }
+    }
+
+    /// Shows where the hovered link goes on the client's status line: what Copy Link would copy
+    /// (a `file:` or web URL, never the page's internal `peep-doc` URL). Leaving the link puts
+    /// back the find status, if a search is open.
+    func hover(_ href: String) {
+        guard let coordinator = renderer?.coordinator, !href.isEmpty else {
+            if find != nil {
+                sendFindStatus()
+            } else {
+                send(.status(nil))
+            }
+            return
+        }
+        guard let url = URL(string: href),
+            let link = CopyableLink.url(for: url, token: coordinator.localResources.token),
+            !Self.isBlocked(LinkPolicy.action(for: url, in: coordinator.linkContext))
+        else {
+            send(.status("Blocked link"))
+            return
+        }
+        send(.status(Self.clipped(link.absoluteString)))
+    }
+
+    private static func isBlocked(_ action: LinkAction) -> Bool {
+        if case .blocked = action { true } else { false }
+    }
+
+    /// Opens a link outside Peep: the browser or Finder.
+    static func openOutsideApp(_ link: PaneOutsideLink) {
+        switch link {
+        case .open(let url, let activates):
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = activates
+            NSWorkspace.shared.open(url, configuration: configuration)
+        case .reveal(let file):
+            NSWorkspace.shared.activateFileViewerSelecting([file])
         }
     }
 
@@ -77,4 +116,12 @@ extension PaneSession {
         }
         NSApp.activate(ignoringOtherApps: true)
     }
+}
+
+/// A link a pane opens outside Peep.
+enum PaneOutsideLink: Equatable {
+    /// A web (or other app's) URL; `activates` brings that app forward.
+    case open(URL, activates: Bool)
+    /// A folder or file to show in Finder.
+    case reveal(URL)
 }

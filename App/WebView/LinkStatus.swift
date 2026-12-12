@@ -84,5 +84,6 @@ final class LinkHoverMessageHandler: NSObject, WKScriptMessageHandler {
             return
         }
         coordinator.linkStatus.hover(href: href, context: coordinator.linkContext)
+        coordinator.linkHoverHandler?(String(href.prefix(LinkStatus.maximumHrefLength)))
     }
 }

@@ -291,7 +291,78 @@
     return candidates.length;
   }
 
+  // A Rex pane's scroll keys (M8; `PaneScroll`). A line is 40 CSS pixels (a browser's arrow
+  // key); a page is the viewport less a line, so a line of context stays in view.
+  const SCROLL_LINE = 40;
+  // How long a smooth scroll's target is kept as the base of the next key, in milliseconds: a
+  // held key repeats faster than the animation ends, and each press should still move its full
+  // amount from where the last one was going.
+  const SCROLL_CHAIN_MS = 600;
+  let scrollTarget = null;
+  let scrollTargetTime = 0;
+
+  // Scrolls by the `PaneScroll` named `kind` ("lineDown", "pageUp", "top", ...), smoothly when
+  // `smooth` is true and the reader doesn't prefer reduced motion. Returns whether `kind` was
+  // known.
+  function scrollPage(kind, smooth) {
+    const viewport = window.innerHeight;
+    const line = Math.min(SCROLL_LINE, Math.max(1, viewport / 4));
+    const page = Math.max(line, viewport - line);
+    const deltas = {
+      lineDown: line,
+      lineUp: -line,
+      halfPageDown: viewport / 2,
+      halfPageUp: -viewport / 2,
+      pageDown: page,
+      pageUp: -page,
+    };
+    const maximum = maximumScrollY();
+    const reducesMotion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    const animates = smooth === true && !reducesMotion;
+    const now = Date.now();
+    let top;
+    if (kind === "top") {
+      top = 0;
+    } else if (kind === "bottom") {
+      top = maximum;
+    } else if (Object.hasOwn(deltas, kind)) {
+      const chained =
+        animates &&
+        scrollTarget !== null &&
+        now - scrollTargetTime < SCROLL_CHAIN_MS &&
+        Math.abs(window.scrollY - scrollTarget) > 1;
+      top = (chained ? scrollTarget : window.scrollY) + deltas[kind];
+    } else {
+      return false;
+    }
+    top = Math.min(maximum, Math.max(0, top));
+    scrollTarget = top;
+    scrollTargetTime = now;
+    window.scrollTo({ top, behavior: animates ? "smooth" : "instant" });
+    return true;
+  }
+
+  // The page's text selection, for a Rex pane's copy key: its plain text and its HTML (the
+  // selected nodes serialized as they are in the page). Null when nothing is selected.
+  function selection() {
+    const current = document.getSelection();
+    if (current === null || current.rangeCount === 0 || current.isCollapsed) {
+      return null;
+    }
+    const text = current.toString();
+    if (text.length === 0) {
+      return null;
+    }
+    const container = document.createElement("div");
+    for (let index = 0; index < current.rangeCount; index++) {
+      container.appendChild(current.getRangeAt(index).cloneContents());
+    }
+    return { text, html: container.innerHTML };
+  }
+
   globalThis.peep = Object.freeze({
+    scrollPage,
+    selection,
     currentSourceLine,
     sectionSourceLine,
     scrollToSourceLine,

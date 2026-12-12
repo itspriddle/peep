@@ -62,8 +62,13 @@ extension WebViewCoordinator {
     }
 
     /// Follows a clicked link through `LinkPolicy`: in-page fragments scroll here; every other
-    /// action goes to `linkHandler` (the window controller).
+    /// action goes to `linkHandler` (the window controller). With a `linkFollower` (a Rex pane),
+    /// the link goes there instead, unresolved.
     func followLink(_ url: URL, opening: LinkOpening) {
+        if let linkFollower {
+            linkFollower(url, opening)
+            return
+        }
         let action = LinkPolicy.action(for: url, in: linkContext)
         guard case .scrollToFragment(let fragment) = action else {
             linkHandler?(action, opening)

@@ -54,6 +54,13 @@ final class WebViewCoordinator: NSObject {
     var documentFileURL: URL?
     /// Performs every link action except in-page scrolling (opening documents and URLs).
     var linkHandler: ((LinkAction, LinkOpening) -> Void)?
+    /// Takes every followed link (clicks, the context menu's Open Link items) in place of
+    /// in-page scrolling and `linkHandler`: a Rex pane's session (`PaneSession.follow(_:opening:)`),
+    /// which applies `LinkPolicy` itself. Nil for document windows.
+    var linkFollower: ((URL, LinkOpening) -> Void)?
+    /// Gets each hovered link's resolved URL from `LinkHover.js` (bounded, untrusted; "" when no
+    /// link is hovered), besides `linkStatus`: a Rex pane sends it to its status line.
+    var linkHoverHandler: ((String) -> Void)?
     /// Where Open in Window on a diagram's controls goes (`+DiagramWindow.swift`).
     var diagramWindowHandler: ((DiagramWindowContent) -> Void)?
     /// The link and image under the last context menu (`ContextMenuLink.js`), for Share.

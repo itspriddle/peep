@@ -24,6 +24,22 @@ enum DocumentPasteboard {
         pasteboard.setString(html, forType: .string)
     }
 
+    /// Writes a page selection (a Rex pane's copy key, M8): `text` as plain text and `html` as
+    /// `text/html`, like the window's Edit > Copy. HTML that mentions an internal `peep-doc` URL
+    /// (`PasteboardLinkRewriter` would change it) is left out, so only the text is written then.
+    static func writeSelection(text: String, html: String, token: String, to pasteboard: NSPasteboard) {
+        let htmlEntry = PasteboardLinkRewriter.Entry(
+            type: NSPasteboard.PasteboardType.html.rawValue, data: Data(html.utf8))
+        let keepsHTML = !html.isEmpty && PasteboardLinkRewriter.rewrite([htmlEntry], token: token) == nil
+        let types: [NSPasteboard.PasteboardType] = keepsHTML ? [.html, .string] : [.string]
+        pasteboard.clearContents()
+        pasteboard.declareTypes(types, owner: nil)
+        if keepsHTML {
+            pasteboard.setString(html, forType: .html)
+        }
+        pasteboard.setString(text, forType: .string)
+    }
+
     /// Writes a link for Copy Link (#42): its URL as a URL and as plain text. `url` must come
     /// from `CopyableLink` (never an internal `peep-doc` URL). A `file:` URL is written as
     /// `public.url` text only, not as a file reference, so pasting it in Finder doesn't copy
