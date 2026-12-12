@@ -20,6 +20,8 @@ public enum PaneLimits {
     /// A terminal grid's rows and columns, and a cell's size in pixels.
     public static let gridCells: ClosedRange<Int> = 1...4096
     public static let cellPixels: ClosedRange<Int> = 0...1024
+    /// The most entries a `panes` answer lists.
+    public static let maximumPanes = 256
 }
 
 extension PaneMessage {
@@ -41,16 +43,27 @@ extension PaneMessage {
             try Check.theme(theme)
         case .command(let command):
             try Check.command(command)
-        case .queryState:
+        case .queryState, .listPanes:
             break
         case .state(let state):
             try Check.path(state.file)
             try Check.text(state.title, limit: PaneLimits.maximumText, "title")
-            guard state.openedAt.isFinite, state.openedAt >= 0 else {
-                throw PaneProtocolError("openedAt is not a time.")
-            }
+            try Check.time(state.openedAt)
             if let opener = state.opener {
                 try Check.rexID(opener, kind: "block")
+            }
+        case .panes(let panes):
+            guard panes.count <= PaneLimits.maximumPanes else {
+                throw PaneProtocolError("Too many panes.")
+            }
+            for pane in panes {
+                try Check.rexID(pane.rexBlock, kind: "block")
+                try Check.rexID(pane.rexSession, kind: "session")
+                try Check.path(pane.file)
+                try Check.time(pane.openedAt)
+                if let opener = pane.opener {
+                    try Check.rexID(opener, kind: "block")
+                }
             }
         case .overlay(let overlay):
             try Check.optionalText(overlay.reason, limit: PaneLimits.maximumText, "reason")
@@ -80,6 +93,12 @@ private enum Check {
     static func optionalText(_ value: String?, limit: Int, _ name: String) throws {
         if let value {
             try text(value, limit: limit, name)
+        }
+    }
+
+    static func time(_ value: Double) throws {
+        guard value.isFinite, value >= 0 else {
+            throw PaneProtocolError("openedAt is not a time.")
         }
     }
 

@@ -37,6 +37,11 @@ import Foundation
 ///   (`ChangeHighlightsSettings.scrollsToChanges`, in memory). Without it a UI-test launch has it off.
 /// - `-PeepUITestRaiseOnChange YES`: start with "Bring the window to the front when a file is
 ///   saved" on (`RaiseOnChangeSettings`, in memory). Without it a UI-test launch has it off.
+/// - `-PeepUITestRexPanes YES`: start with "Open Markdown clicked in Rex in a Rex pane" on
+///   (`RexSettings`, in memory). Without it a UI-test launch has it off.
+/// - `-PeepUITestRexSender YES`: the next document opened is treated as sent by Rex
+///   (`DocumentController`), and goes to a stand-in router that opens nothing and succeeds
+///   (UI tests never run the real `RexRouter` or Rex).
 ///
 /// UI-test launches (and hosted unit tests) never add to Open Recent (`DocumentController`).
 enum UITestHooks {
@@ -63,6 +68,10 @@ enum UITestHooks {
         static let scrollToChangesKey = "PeepUITestScrollToChanges"
         /// Launch argument (a `UserDefaults` key): YES starts with raising windows on change on.
         static let raiseOnChangeKey = "PeepUITestRaiseOnChange"
+        /// Launch argument (a `UserDefaults` key): YES starts with Rex clicks opening in panes on.
+        static let rexPanesKey = "PeepUITestRexPanes"
+        /// Launch argument (a `UserDefaults` key): YES treats the next open as sent by Rex.
+        static let rexSenderKey = "PeepUITestRexSender"
     #endif
 
     /// Whether a UI test launched the app. Always `false` in Release builds.
@@ -200,6 +209,25 @@ enum UITestHooks {
     static var raisesWindowOnChange: Bool {
         #if DEBUG
             isUITesting && UserDefaults.standard.bool(forKey: raiseOnChangeKey)
+        #else
+            false
+        #endif
+    }
+
+    /// Whether a UI test asked for Rex clicks opening in panes on. Always `false` in Release builds.
+    static var opensRexClicksInPanes: Bool {
+        #if DEBUG
+            isUITesting && UserDefaults.standard.bool(forKey: rexPanesKey)
+        #else
+            false
+        #endif
+    }
+
+    /// Whether a UI test asked for the next open to be treated as sent by Rex. Always `false`
+    /// in Release builds.
+    static var treatsNextOpenAsFromRex: Bool {
+        #if DEBUG
+            isUITesting && UserDefaults.standard.bool(forKey: rexSenderKey)
         #else
             false
         #endif

@@ -47,6 +47,17 @@ final class PaneServer {
     /// The sessions of open connections (for tests).
     var sessions: [PaneSession] { connections.values.map(\.session) }
 
+    /// Whether any client is connected (a pane, or `peep rex open` asking for the list).
+    var hasConnections: Bool { !connections.isEmpty }
+
+    /// Called after a connection opens or closes (`PaneIdleQuit`, for a pane-only launch).
+    var onConnectionsChange: (@MainActor () -> Void)?
+
+    /// Every open pane, for `listPanes`: newest first, as many as fit one message.
+    func panesMessage() -> PaneMessage {
+        .panes(listing: connections.values.compactMap(\.session.summary))
+    }
+
     /// Starts listening. Replaces a socket left by an earlier run.
     func start() throws {
         guard listener < 0 else {
@@ -132,7 +143,15 @@ final class PaneServer {
         let session = makeSession(connection)
         let key = ObjectIdentifier(connection)
         connections[key] = (connection, session)
-        connection.onMessage = { [weak session] message in
+        connection.onMessage = { [weak self, weak session, weak connection] message in
+            if case .listPanes = message {
+                // About every connection's pane, so the server answers it, not the session.
+                guard let self, let connection else {
+                    return
+                }
+                connection.send(panesMessage())
+                return
+            }
             session?.handle(message)
         }
         connection.onClose = { [weak self] in
@@ -140,8 +159,10 @@ final class PaneServer {
                 return
             }
             entry.session.end()
+            onConnectionsChange?()
         }
         connection.start()
+        onConnectionsChange?()
     }
 
     /// Creates `folder` if needed and makes sure it is a directory of this user's, not a link,

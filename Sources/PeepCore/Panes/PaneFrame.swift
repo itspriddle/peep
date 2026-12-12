@@ -51,3 +51,18 @@ public struct PaneFrameReader: Sendable {
         return messages
     }
 }
+
+extension PaneMessage {
+    /// The `panes` answer for `summaries`: newest first, without entries that break the
+    /// protocol's rules, at most `PaneLimits.maximumPanes`, and dropping the oldest until its
+    /// frame fits in `PaneLimits.maximumFrame`.
+    public static func panes(listing summaries: [PaneSummary]) -> PaneMessage {
+        var listed = summaries.filter { (try? PaneMessage.panes([$0]).validate()) != nil }
+            .sorted { $0.openedAt > $1.openedAt }
+            .prefix(PaneLimits.maximumPanes)
+        while !listed.isEmpty, (try? PaneFrame.encode(.panes(Array(listed)))) == nil {
+            listed = listed.dropLast(max(1, listed.count / 8))
+        }
+        return .panes(Array(listed))
+    }
+}

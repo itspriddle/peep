@@ -32,6 +32,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// first `applicationShouldOpenUntitledFile(_:)`, so a later click on the Dock icon still
     /// shows it.
     private var isPaneLaunch = UserDefaults.standard.bool(forKey: "PeepPaneLaunch")
+    /// `isPaneLaunch` as the launch began (never used up).
+    private let launchedForPanes = UserDefaults.standard.bool(forKey: "PeepPaneLaunch")
+    /// Quits a launch that was only for panes once the last pane is gone and no window is open
+    /// (`PaneIdleQuit`); nil for every other launch.
+    private(set) var paneIdleQuit: PaneIdleQuit?
 
     init(appearanceSettings: AppearanceSettings = .shared, updater: (any SoftwareUpdating)? = nil) {
         self.appearanceSettings = appearanceSettings
@@ -56,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // (AppKit's own handler is installed by now, and still handles the event).
         if let controller = NSDocumentController.shared as? DocumentController {
             controller.eventOpener = documentOpener
+            controller.rexRouter = Self.makeRexRouter()
             if !OpenDocumentsEventTap.install(log: controller.eventLog) {
                 NSLog("peep: no Open Documents handler to record parameters in front of")
             }
@@ -104,6 +110,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         quickLookPublisher = publisher
     }
 
+    /// Where files clicked in Rex go (#134): none while hosting unit tests (they set their
+    /// own), a stand-in under UI tests (which never run Rex), else the embedded helper.
+    private static func makeRexRouter() -> (any RexRouting)? {
+        guard !isHostingUnitTests else {
+            return nil
+        }
+        #if DEBUG
+            if UITestHooks.isUITesting {
+                return UITestRexRouter()
+            }
+        #endif
+        return RexRouter()
+    }
+
     /// Rex panes' socket (`PaneServer`): not while hosting unit tests, which start their own.
     private func startPaneServer() {
         guard !Self.isHostingUnitTests else {
@@ -116,6 +136,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         } catch {
             NSLog("peep: Rex panes are unavailable: %@", String(describing: error))
         }
+        guard launchedForPanes, paneServer != nil else {
+            return
+        }
+        let idleQuit = PaneIdleQuit(
+            hasClients: { [weak server] in server?.hasConnections ?? false }, quit: { NSApp.terminate(nil) })
+        idleQuit.observeWindows()
+        server.onConnectionsChange = { [weak idleQuit] in idleQuit?.update() }
+        paneIdleQuit = idleQuit
+        // A client that gave up before connecting still leaves the launch to quit.
+        idleQuit.update()
     }
 
     /// Opens the UI test's documents one after another, so a repeated path finds the first open.

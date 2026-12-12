@@ -17,6 +17,13 @@ struct PaneProtocolTests {
         .open(PaneOpen(file: file, rexBlock: block, rexSession: session, grid: grid, theme: theme, opener: opener))
     }
 
+    static func summary(
+        block: String = block, session: String = session, file: String = "/Users/me/README.md",
+        openedAt: Double = 1_765_000_000.5, opener: String? = nil
+    ) -> PaneSummary {
+        PaneSummary(rexBlock: block, rexSession: session, file: file, openedAt: openedAt, opener: opener)
+    }
+
     static let messages: [PaneMessage] =
         [
             open(opener: "block:01a2682a-a8a2-7680-bc44-c811d12b083a"),
@@ -32,6 +39,9 @@ struct PaneProtocolTests {
             .command(.popOut), .command(.copy), .command(.find("needle")), .command(.findNext),
             .command(.findPrevious), .command(.endFind),
             .queryState,
+            .listPanes,
+            .panes([]),
+            .panes([summary(), summary(file: "/tmp/b.md", openedAt: 1_765_000_100, opener: block)]),
             .state(PaneState(file: "/Users/me/README.md", title: "Peep", openedAt: 1_765_000_000.5, opener: nil)),
             .overlay(PaneOverlay(isShown: true)),
             .overlay(PaneOverlay(isShown: false, reason: "Peep can't find this pane's Rex window.")),
@@ -113,6 +123,15 @@ struct PaneProtocolTests {
             ("long title", .state(PaneState(file: "/a.md", title: long + long + long, openedAt: 0, opener: nil))),
             ("long reason", .overlay(PaneOverlay(isShown: false, reason: long + long + long))),
             ("long status", .status(String(repeating: "s", count: PaneLimits.maximumText + 1))),
+            ("too many panes", .panes(Array(repeating: summary(), count: PaneLimits.maximumPanes + 1))),
+            ("pane with a bad block", .panes([summary(), summary(block: "block:../x")])),
+            ("pane with a session as block", .panes([summary(block: session)])),
+            ("pane with a bad session", .panes([summary(session: "session:")])),
+            ("pane with a relative file", .panes([summary(file: "README.md")])),
+            ("pane with a long file", .panes([summary(file: "/" + long)])),
+            ("pane with NaN time", .panes([summary(openedAt: .nan)])),
+            ("pane with a negative time", .panes([summary(openedAt: -1)])),
+            ("pane with a bad opener", .panes([summary(opener: "me")])),
         ]
     }()
 
@@ -129,5 +148,39 @@ struct PaneProtocolTests {
         frame.append(json)
         var reader = PaneFrameReader()
         #expect(throws: PaneProtocolError.self) { try reader.read(frame) }
+    }
+
+    @Test("a pane list holds the most panes allowed")
+    func fullList() throws {
+        let panes = (0..<PaneLimits.maximumPanes).map { Self.summary(openedAt: Double($0)) }
+        var reader = PaneFrameReader()
+        #expect(try reader.read(PaneFrame.encode(.panes(panes))) == [.panes(panes)])
+    }
+
+    @Test("a pane list answer is newest first, capped, without invalid entries, and fits a frame")
+    func listing() throws {
+        let invalid = Self.summary(file: "relative.md", openedAt: 5_000)
+        let panes = (0..<300).map { Self.summary(file: "/tmp/\($0).md", openedAt: Double($0)) } + [invalid]
+        guard case .panes(let listed) = PaneMessage.panes(listing: panes.shuffled()) else {
+            Issue.record("not a pane list")
+            return
+        }
+        #expect(listed.count == PaneLimits.maximumPanes)
+        #expect(listed.first?.file == "/tmp/299.md")
+        #expect(listed.map(\.openedAt) == listed.map(\.openedAt).sorted(by: >))
+        #expect(!listed.contains(invalid))
+
+        // Long paths full of characters JSON escapes (six bytes each) don't fit 256 to a frame.
+        let control = "/" + String(repeating: "\u{1}", count: PaneLimits.maximumPath - 1)
+        let huge = (0..<PaneLimits.maximumPanes).map { Self.summary(file: control, openedAt: Double($0)) }
+        #expect(throws: PaneProtocolError.self) { try PaneFrame.encode(.panes(huge)) }
+        let fitted = PaneMessage.panes(listing: huge)
+        guard case .panes(let kept) = fitted else {
+            Issue.record("not a pane list")
+            return
+        }
+        #expect(!kept.isEmpty && kept.count < huge.count)
+        #expect(kept.first?.openedAt == Double(PaneLimits.maximumPanes - 1), "the newest are kept")
+        _ = try PaneFrame.encode(fitted)
     }
 }

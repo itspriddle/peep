@@ -97,7 +97,10 @@ final class PaneSession {
             handle(command)
         case .queryState:
             sendState()
-        case .state, .overlay, .status, .failure:
+        case .listPanes:
+            // About every pane, not this one: `PaneServer` answers it.
+            break
+        case .state, .overlay, .status, .failure, .panes:
             // App-to-client messages; a client that sends one is broken.
             fail("Unexpected message.")
         }
@@ -158,6 +161,16 @@ final class PaneSession {
                     file: file.path(percentEncoded: false),
                     title: Self.clipped(title.isEmpty ? file.lastPathComponent : title),
                     openedAt: openedAt.timeIntervalSince1970, opener: opener)))
+    }
+
+    /// This pane as `listPanes` lists it; nil before it has opened a file, and once it ends.
+    var summary: PaneSummary? {
+        guard let pane, let file, !hasEnded else {
+            return nil
+        }
+        return PaneSummary(
+            rexBlock: pane.block, rexSession: pane.session, file: file.path(percentEncoded: false),
+            openedAt: openedAt.timeIntervalSince1970, opener: opener)
     }
 
     // MARK: Opening

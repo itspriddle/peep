@@ -2,8 +2,10 @@ import AppKit
 import CoreServices
 import PeepCore
 
-/// Peep's parameters (`peep --theme`, `--wait`) of recent Open Documents events, by file, so
-/// `DocumentController` can apply them to the files AppKit opens for each event (#67, #69).
+/// Where recent Open Documents events came from, by file: Peep's parameters (`peep --theme`,
+/// `--wait`), if any, and the sending process, so `DocumentController` can apply the parameters
+/// to the files AppKit opens for each event (#67, #69) and send files clicked in Rex to a pane
+/// (#134).
 ///
 /// AppKit handles Open Documents events itself (it never calls the delegate's
 /// `application(_:open:)` for Peep's document types) and, while an earlier open is still in
@@ -13,7 +15,8 @@ import PeepCore
 /// after `lifetime`, so a later open of the same file (Finder) never inherits them.
 ///
 /// Like every event parameter, these are untrusted: `AppOpenParameters(event:)` checks them,
-/// and `DocumentOpener` uses a theme only if it is registered.
+/// and `DocumentOpener` uses a theme only if it is registered. The sender's process id is the
+/// Apple Event Manager's (`keySenderPIDAttr`), not the sender's say.
 @MainActor
 final class OpenDocumentsEventLog {
     /// How long an event's parameters wait for AppKit to open its files.
@@ -21,48 +24,70 @@ final class OpenDocumentsEventLog {
     /// The most events remembered at once; the oldest go first.
     static let maximumEntries = 32
 
+    /// Where one event came from.
+    struct Origin: Equatable {
+        /// Peep's parameters; nil when the event carries none (Finder, Rex, `open`).
+        var parameters: AppOpenParameters?
+        /// The sending process, when the event says.
+        var senderPID: pid_t?
+    }
+
     private struct Entry {
         var files: [URL]
-        let parameters: AppOpenParameters
+        let origin: Origin
         let received: ContinuousClock.Instant
     }
 
     private var entries: [Entry] = []
     private let clock = ContinuousClock()
 
-    /// Remembers `event`'s parameters for its files, when it is an Open Documents event with
-    /// any. File items of any type are read (Launch Services sends file URLs, `open` bookmarks):
+    /// Remembers where `event` came from for its files, when it is an Open Documents event.
+    /// File items of any type are read (Launch Services sends file URLs, `open` bookmarks):
     /// they are only keys here, never opened.
     func record(_ event: NSAppleEventDescriptor) {
-        guard let parameters = DocumentController.openDocumentsParameters(event) else {
+        guard DocumentController.isOpenDocumentsEvent(event) else {
             return
         }
         let files = Self.files(in: event)
         guard !files.isEmpty else {
             return
         }
+        record(
+            files: files,
+            origin: Origin(
+                parameters: DocumentController.openDocumentsParameters(event),
+                senderPID: DocumentController.senderPID(of: event)))
+    }
+
+    /// Remembers `origin` for `files` (`record(_:)`, and tests: only the Apple Event Manager
+    /// sets an event's sender).
+    func record(files: [URL], origin: Origin) {
+        guard !files.isEmpty else {
+            return
+        }
         prune()
-        entries.append(Entry(files: files, parameters: parameters, received: clock.now))
+        entries.append(Entry(files: files, origin: origin, received: clock.now))
         if entries.count > Self.maximumEntries {
             entries.removeFirst(entries.count - Self.maximumEntries)
         }
     }
 
-    /// The parameters of the oldest recorded event naming `url` (the same file, by
-    /// `DocumentController.isSameFile`), which no longer apply to that file afterwards.
-    func take(for url: URL) -> AppOpenParameters? {
+    /// Where the oldest recorded event naming `url` (the same file, by
+    /// `DocumentController.isSameFile`) came from, which no longer applies to that file
+    /// afterwards.
+    func take(for url: URL) -> Origin? {
         prune()
         for index in entries.indices {
             guard let fileIndex = entries[index].files.firstIndex(where: { DocumentController.isSameFile($0, url) })
             else {
                 continue
             }
-            let parameters = entries[index].parameters
+            let origin = entries[index].origin
             entries[index].files.remove(at: fileIndex)
             if entries[index].files.isEmpty {
                 entries.remove(at: index)
             }
-            return parameters
+            return origin
         }
         return nil
     }
