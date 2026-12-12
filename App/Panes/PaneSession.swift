@@ -46,6 +46,8 @@ final class PaneSession {
     /// Where the next page shown goes; `.keep` once used.
     var pendingPosition: Position = .keep
     private var steps: Task<Void, Never>?
+    /// The last `overlay` sent (the client starts out showing its own screen).
+    private var lastOverlay = PaneOverlay(isShown: false)
     private(set) var hasEnded = false
     /// Where the copy key writes the selection (tests use their own).
     var pasteboard: NSPasteboard = .general
@@ -54,6 +56,8 @@ final class PaneSession {
     var scrollsSmoothly = true
     /// Opens links that leave Peep (the browser, Finder); tests record them instead.
     var opensOutside: @MainActor (PaneOutsideLink) -> Void = PaneSession.openOutsideApp
+    /// Brings Peep forward after a pop out (tests leave the app as it is).
+    var activateApp: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
 
     init(
         themeSettings: ThemeSettings = .shared, placing: any PanePlacing = NoPanePlacing(),
@@ -179,21 +183,24 @@ final class PaneSession {
         }
         let pane = RexPaneID(block: open.rexBlock, session: open.rexSession)
         self.pane = pane
-        placing.follow(pane, grid: open.grid) { [weak self] placement in
-            self?.place(placement)
+        placing.follow(pane, grid: open.grid) { [weak self] state in
+            self?.place(state)
         }
         placing.setOverlayWindow(renderer.window.windowNumber, for: pane)
         visit(URL(filePath: open.file), fragment: nil, line: nil, addsToHistory: true)
     }
 
-    private func place(_ placement: PanePlacement?) {
+    /// Moves the window over the pane, or hides it; tells the client when the window starts or
+    /// stops covering the pane, or the reason it's hidden changes.
+    private func place(_ state: PanePlacementState) {
         guard let renderer, !hasEnded else {
             return
         }
-        let wasShown = renderer.placement != nil
-        renderer.place(placement)
-        if wasShown != (placement != nil) {
-            send(.overlay(PaneOverlay(isShown: placement != nil)))
+        renderer.place(state.placement)
+        let overlay = PaneOverlay(isShown: state.placement != nil, reason: state.reason?.message)
+        if overlay != lastOverlay {
+            lastOverlay = overlay
+            send(.overlay(overlay))
         }
     }
 

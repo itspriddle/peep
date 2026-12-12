@@ -90,31 +90,38 @@ extension PaneSession {
 
     // MARK: Pop out
 
-    /// Opens the file in a Peep window at the pane's reading position.
-    func popOut() async {
+    /// Opens the pane's file in a Peep window (a registered document, as Finder's open makes) at
+    /// the pane's reading position, and brings Peep forward; the pane stays. A file already open
+    /// in a window is scrolled there. Returns the document (for tests).
+    @discardableResult
+    func popOut() async -> MarkdownDocument? {
         guard let renderer, let file else {
-            return
+            return nil
         }
-        let line = try? await renderer.coordinator.currentSourceLine()
-        NSDocumentController.shared.openDocument(withContentsOf: file, display: true) { document, _, error in
-            MainActor.assumeIsolated {
-                if let error {
-                    NSLog("peep: pane pop-out failed: %@", error.localizedDescription)
-                    return
-                }
-                guard let document, let line else {
-                    return
-                }
-                for case let controller as DocumentWindowController in document.windowControllers {
-                    if controller.coordinator.hasLoadedPage {
-                        Task { try? await controller.coordinator.scroll(toSourceLine: line) }
-                    } else {
-                        controller.pendingSourceLine = line
-                    }
+        let coordinator = renderer.coordinator
+        let line = coordinator.hasLoadedPage ? try? await coordinator.currentSourceLine() : nil
+        let opened: NSDocument
+        do {
+            (opened, _) = try await NSDocumentController.shared.openDocument(withContentsOf: file, display: true)
+        } catch {
+            send(.status(Self.clipped("Couldn’t open a window: \(error.localizedDescription)")))
+            return nil
+        }
+        activateApp()
+        guard let document = opened as? MarkdownDocument else {
+            return nil
+        }
+        if let line {
+            for case let controller as DocumentWindowController in document.windowControllers {
+                // A window still waiting for its first page scrolls once it loads.
+                if controller.coordinator.hasLoadedPage {
+                    try? await controller.coordinator.scroll(toSourceLine: line)
+                } else {
+                    controller.pendingSourceLine = line
                 }
             }
         }
-        NSApp.activate(ignoringOtherApps: true)
+        return document
     }
 }
 
