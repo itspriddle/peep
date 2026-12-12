@@ -11,6 +11,8 @@ import PeepCore
 /// - ENVIRONMENT and FILES: the Themes folder (`ThemeResolver`).
 /// - EXIT STATUS: `ExitStatus.entries` in place of the generator's generic sentence.
 /// - EXAMPLES: `HelpText.examples`.
+/// - REX PANES: `peep rex` (M8), which is its own command (`RexCommand`), so generate-manual
+///   never sees it: `rexCommands`, one entry per command.
 /// - SECURITY CONSIDERATIONS: what the CLI does and doesn't do with an untrusted document, and
 ///   what `--preprocessor` and `--processor` run (`PreprocessorLimits.standard`).
 ///
@@ -44,6 +46,7 @@ public enum ManualPage {
                 Section(title: "FILES", body: files),
                 Section(title: "EXIT STATUS", body: exitStatus),
                 Section(title: "EXAMPLES", body: examples),
+                Section(title: "REX PANES", body: rexPanes),
             ])
         page.sections.append(Section(title: "SECURITY CONSIDERATIONS", body: security))
         return page.serialized
@@ -131,6 +134,54 @@ public enum ManualPage {
         return lines
     }
 
+    /// A `peep rex` command for the man page: its name, its usage in mdoc, and what it does.
+    struct RexEntry: Equatable {
+        let name: String
+        /// The `.It` line's arguments after `Nm peep Cm rex <name>`.
+        let usage: String
+        let explanation: String
+    }
+
+    /// `peep rex`'s commands, each documented in its own `--help` too. `ManualPageTests` checks
+    /// that every command `RexCommand` registers is here.
+    static let rexCommands = [
+        RexEntry(
+            name: "view", usage: "Oo Fl -theme Ar ID Oc Ar FILE",
+            explanation: "Shows FILE in this Rex pane: Peep.app (started in the background if needed) lays the "
+                + "rendered page over every row but the last, which is the status line. Keys typed in the pane "
+                + "scroll, find, zoom, follow links back and forward, copy, and quit (? lists them); "
+                + "o opens the file in a Peep window at the same place. The mouse goes to the page while Rex "
+                + "stays the active app. Colors follow the terminal's unless --theme picks a Peep theme."),
+        RexEntry(
+            name: "open", usage: "Oo Fl -new | Fl -replace Oc Ar FILE",
+            explanation: "Opens FILE in a Rex pane beside this one, reusing a pane that already shows it. "
+                + "--new always makes a pane; --replace shows FILE in a pane opened earlier from this one."),
+        RexEntry(
+            name: "setup", usage: "Op Fl -dry-run",
+            explanation: "Turns on Settings > Reading > Open Markdown clicked in Rex in a Rex pane, checks that Peep "
+                + "is the default app for Markdown files, and prints what it did. --dry-run changes nothing."),
+        RexEntry(
+            name: "doctor", usage: "",
+            explanation: "Checks what panes need (rex and the Rex server, Peep.app, the default Markdown app, the "
+                + "setting, Peep.app's pane socket, Rex running on this Mac), one ok, warn, or FAIL line each "
+                + "with how to fix a failure. Exits 1 if any check fails."),
+    ]
+
+    private static var rexPanes: [String] {
+        var lines = [
+            text(
+                "In Rex (https://www.superlogical.com/rex), the terminal multiplexer, Peep shows documents in "
+                    + "panes. Run these in a Rex pane; Rex and Peep must be on the same Mac."),
+            ".Bl -tag -width Ds",
+        ]
+        for entry in rexCommands {
+            lines.append(".It Nm peep Cm rex \(entry.name)" + (entry.usage.isEmpty ? "" : " " + entry.usage))
+            lines.append(text(entry.explanation))
+        }
+        lines.append(".El")
+        return lines.joined(separator: "\n").components(separatedBy: "\n")
+    }
+
     private static var security: [String] {
         let limits = PreprocessorLimits.standard
         let seconds = limits.timeout.components.seconds
@@ -152,6 +203,9 @@ public enum ManualPage {
             "--processor runs the same way, with the same limits, and gets the Markdown after its "
                 + "frontmatter. Its output replaces Peep's renderer and is always sanitized like raw HTML, "
                 + "with class names and disabled task-list checkboxes also allowed.",
+            "A Rex pane's page has a window's protections. peep rex view talks to Peep.app over a Unix "
+                + "socket that only you can open, in a folder only you can read, and Peep refuses other users' "
+                + "connections.",
         ]
         return paragraphs.map(text).joined(separator: "\n.Pp\n").components(separatedBy: "\n")
     }

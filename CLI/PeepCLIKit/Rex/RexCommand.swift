@@ -12,7 +12,7 @@ public struct RexCommand: AsyncParsableCommand {
         commandName: "peep rex",
         abstract: "Show Markdown in Rex terminal panes.",
         discussion: "Run in a pane of Rex (https://www.superlogical.com/rex), the terminal multiplexer.",
-        subcommands: [RexViewCommand.self]
+        subcommands: [RexViewCommand.self, RexSetupCommand.self, RexDoctorCommand.self]
     )
 
     public init() {}
@@ -91,7 +91,8 @@ struct RexViewCommand: AsyncParsableCommand {
         let terminal = try TerminalSession()
         guard let pane = Self.rexPane() else {
             throw CLIError(
-                "peep rex view runs in a Rex pane (REX_BLOCK isn't set, or Rex didn't name its session); use peep FILE for a window",
+                "peep rex view runs in a Rex pane (REX_BLOCK isn't set, or Rex didn't name its session); "
+                    + "use peep FILE for a window",
                 status: ExitStatus.usage)
         }
         if let opener {
@@ -166,12 +167,9 @@ struct RexViewCommand: AsyncParsableCommand {
     /// `rex whoami --json`'s session, when it answers for `block`. `rex` is `REX_BIN_DIR`'s
     /// (Rex sets it in every pane), else the first on `PATH`.
     static func askRexForSession(block: String, environment: [String: String]) -> String? {
-        let folders =
-            [environment["REX_BIN_DIR"]].compactMap(\.self)
-            + (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         guard
-            let rex = folders.lazy.filter({ $0.hasPrefix("/") }).map({ URL(filePath: $0).appending(path: "rex") })
-                .first(where: { FileManager.default.isExecutableFile(atPath: $0.path(percentEncoded: false)) })
+            let rex = RexProcess.locate(
+                environment: environment, isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
         else {
             return nil
         }
