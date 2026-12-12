@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import PeepCore
 
-/// Where `peep rex view` connects (M8, #132): a Unix socket at
+/// Where `peep rex view` connects (M8): a Unix socket at
 /// `PaneConversation.socketURL(home:app:)`, in a folder only the user can enter (0700), the
 /// socket itself 0600, and every connection's peer checked to be the same user
 /// (`getpeereid`). Each connection gets its own `PaneSession`.
@@ -22,13 +22,14 @@ final class PaneServer {
     }
 
     init(
-        socketURL: URL,
+        socketURL: URL, placing: any PanePlacing = NoPanePlacing(),
         makeSession: (@MainActor (PaneConnection) -> PaneSession)? = nil
     ) {
         self.socketURL = socketURL
         self.makeSession =
             makeSession ?? { connection in
                 PaneSession(
+                    placing: placing,
                     send: { [weak connection] in connection?.send($0) },
                     disconnect: { [weak connection] in connection?.closeWhenSent() })
             }

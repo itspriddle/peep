@@ -36,16 +36,4 @@ struct RexCommandTests {
         #expect(help.status == 0)
         #expect(help.stdout.contains("view"))
     }
-
-    @Test("kitty commands carry only numbers and the base64 shared memory name")
-    func kitty() {
-        #expect(
-            KittyGraphics.transmit(imageID: 7, width: 2, height: 3, sharedMemoryName: "/peep1-2")
-                == "\u{1B}_Ga=t,q=1,f=32,t=s,i=7,s=2,v=3,S=24;L3BlZXAxLTI=\u{1B}\\")
-        #expect(
-            KittyGraphics.place(imageID: 7, width: 2, sourceTop: 1, sourceHeight: 2, pixelOffset: 0)
-                == "\u{1B}_Ga=p,q=1,i=7,p=1,x=0,y=1,w=2,h=2,C=1\u{1B}\\")
-        #expect(KittyGraphics.hide(imageID: 7) == "\u{1B}_Ga=d,q=1,d=i,i=7,p=1\u{1B}\\")
-        #expect(KittyGraphics.delete(imageID: 7) == "\u{1B}_Ga=d,q=1,d=I,i=7\u{1B}\\")
-    }
 }

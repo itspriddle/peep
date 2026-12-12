@@ -5,13 +5,15 @@ import Testing
 
 @testable import PeepCLIKit
 
-/// `peep rex view` end to end (#133): the built binary in a pseudo-terminal, against a fake
-/// terminal (answers the queries, records the graphics commands) and a fake app on a socket
-/// (`PEEP_TEST_PANE_SOCKET`, Debug builds) that serves one page of tiles. Their shared memory is
-/// never created: the client only passes the names on to the terminal.
+/// `peep rex view` end to end (M8): the built binary in a pseudo-terminal, against a fake
+/// terminal (answers the queries) and a fake app on a socket (`PEEP_TEST_PANE_SOCKET`, Debug
+/// builds) that records what the pane sends.
 @Suite("peep rex view end to end", .serialized)
 struct RexViewEndToEndTests {
-    @Test("opens, draws tiles, scrolls, and restores the terminal on q")
+    static let block = "block:01a26768-c7ad-7e86-b8cd-39949f6cd895"
+    static let session = "session:01a25de3-9cf4-741e-a7f2-e4c0eba7700c"
+
+    @Test("opens over its Rex pane, forwards keys, and restores the terminal on q")
     func session() throws {
         let folder = try TempFolder()
         let markdown = folder.url.appending(path: "doc.md")
@@ -26,7 +28,8 @@ struct RexViewEndToEndTests {
         process.arguments = ["rex", "view", markdown.path(percentEncoded: false)]
         var environment = ProcessInfo.processInfo.environment
         environment["PEEP_TEST_PANE_SOCKET"] = socketPath
-        environment["PEEP_TEST_PANE_SCALE"] = "2"
+        environment["REX_BLOCK"] = Self.block
+        environment["REX_SESSION"] = Self.session
         process.environment = environment
         let child = FileHandle(fileDescriptor: terminal.child, closeOnDealloc: false)
         process.standardInput = child
@@ -35,30 +38,40 @@ struct RexViewEndToEndTests {
         try process.run()
         defer { if process.isRunning { process.terminate() } }
 
-        // The queries end with device attributes: answer them as Rex did.
+        // The queries end with device attributes; the screen says what's happening.
         try terminal.waitFor("\u{1B}[c")
+        try terminal.waitFor("Opening doc.md…")
         terminal.send(
             "\u{1B}]10;rgb:8383/9494/9696\u{1B}\\\u{1B}]11;rgb:0000/2b2b/3636\u{1B}\\\u{1B}[?997;1n\u{1B}[?62;22c")
 
         let open = try app.waitForOpen()
         #expect(open.file == markdown.path(percentEncoded: false))
-        #expect(open.size == PaneSize(pixelWidth: 640, pixelHeight: 19 * 33, scale: 2))
+        #expect(open.rexBlock == Self.block)
+        #expect(open.rexSession == Self.session)
+        #expect(open.grid == PaneGrid(columns: 40, rows: 20, cellWidth: 16, cellHeight: 33))
         #expect(open.theme.palette?.background == ThemeColor(0x00_2B_36))
 
-        // The app's first tile arrives as a kitty transmit of its shared memory, then a placement.
-        let transmitted = try terminal.waitFor("a=p,q=1,i=16777216,p=1,x=0,y=0,w=640,h=627")
-        let name = try #require(app.tileNames.first)
-        #expect(transmitted.contains("t=s,i=16777216,s=640,v=1024"))
-        #expect(transmitted.contains(Data(name.utf8).base64EncodedString()))
+        // The app's state names the title in the status line, on the last row.
+        try terminal.waitFor("\u{1B}[20;1H\u{1B}[0;7m Hello")
 
         terminal.send("j")
-        try terminal.waitFor("i=16777216,p=1,x=0,y=66,")
+        try app.waitForCommand(.scroll(.lineDown))
         terminal.send("q")
         let ending = try terminal.waitFor("\u{1B}[?1049l")
-        #expect(ending.contains("a=d,q=1,d=I,i=16777216"), "the images are deleted")
-        #expect(ending.contains("\u{1B}[?1000l"))
+        #expect(ending.contains("\u{1B}[?2048l"))
         process.waitUntilExit()
         #expect(process.terminationStatus == 0)
+    }
+
+    @Test("refuses to run outside a Rex pane")
+    func outsideRex() throws {
+        var environment = ProcessInfo.processInfo.environment
+        environment["REX_BLOCK"] = nil
+        environment["REX_SESSION"] = nil
+        #expect(RexViewCommand.rexPane(environment: environment) == nil)
+        environment["REX_BLOCK"] = Self.block
+        environment["REX_SESSION"] = Self.session
+        #expect(RexViewCommand.rexPane(environment: environment) == RexPaneID(block: Self.block, session: Self.session))
     }
 }
 
@@ -113,17 +126,15 @@ private final class PseudoTerminal {
     }
 }
 
-/// A fake Peep.app: accepts one pane, answers `open` with a 3000 px page, and each
-/// `requestTiles` with a tile.
+/// A fake Peep.app: accepts one pane, answers `open` with a `state` and an `overlay`, and
+/// records the commands it gets.
 private final class FakePaneApp: @unchecked Sendable {
     private let listener: Int32
     private let path: String
     private let lock = NSLock()
     private var opened: PaneOpen?
-    private var names: [String] = []
+    private var commands: [PaneCommand] = []
     private var running = true
-
-    var tileNames: [String] { lock.withLock { names } }
 
     init(path: String) throws {
         self.path = path
@@ -150,14 +161,24 @@ private final class FakePaneApp: @unchecked Sendable {
     }
 
     func waitForOpen() throws -> PaneOpen {
+        try waitUntil("the pane never sent open") { lock.withLock { opened } }
+    }
+
+    func waitForCommand(_ command: PaneCommand) throws {
+        _ = try waitUntil("the pane never sent \(command)") {
+            lock.withLock { commands.contains(command) ? true : nil }
+        }
+    }
+
+    private func waitUntil<T>(_ failure: String, _ value: () -> T?) throws -> T {
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline {
-            if let opened = lock.withLock({ opened }) {
-                return opened
+            if let value = value() {
+                return value
             }
             usleep(20_000)
         }
-        Issue.record("the pane never sent open")
+        Issue.record(Comment(rawValue: failure))
         throw CancellationError()
     }
 
@@ -184,22 +205,12 @@ private final class FakePaneApp: @unchecked Sendable {
         case .open(let open):
             lock.withLock { opened = open }
             return [
-                .document(
-                    PaneDocument(
-                        generation: 1, pixelWidth: open.size.pixelWidth, pixelHeight: 3000, file: open.file,
-                        title: "Hello", top: 0))
+                .state(PaneState(file: open.file, title: "Hello", openedAt: 0, opener: nil)),
+                .overlay(PaneOverlay(isShown: true)),
             ]
-        case .requestTiles(let request):
-            let width = 640
-            let height = request.bottom - request.top
-            let name = "/peeptest\(getpid())-\(request.top / PaneConversation.tileHeight)"
-            lock.withLock { names.append(name) }
-            return [
-                .tile(
-                    PaneTile(
-                        generation: request.generation, top: request.top, width: width, height: height,
-                        sharedMemoryName: name, links: []))
-            ]
+        case .command(let command):
+            lock.withLock { commands.append(command) }
+            return []
         default:
             return []
         }

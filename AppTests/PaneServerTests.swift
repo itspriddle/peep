@@ -5,7 +5,7 @@ import Testing
 
 @testable import PeepApp
 
-/// The pane socket (M8, #132): a real Unix socket on a temporary path, with a client that
+/// The pane socket (M8): a real Unix socket on a temporary path, with a client that
 /// speaks the pane protocol.
 @MainActor
 @Suite("Rex pane server", .serialized, .timeLimit(.minutes(2)))
@@ -73,10 +73,8 @@ struct PaneServerTests {
 
     /// What the end-to-end client got.
     struct Served: Sendable {
-        var document: PaneDocument?
-        var tile: PaneTile?
-        var state: PaneState?
-        var isReadable = false
+        var shown: PaneState?
+        var queried: PaneState?
     }
 
     static func makeServer() throws -> PaneServer {
@@ -108,7 +106,7 @@ struct PaneServerTests {
         #expect(lstat(socketPath, &status) != 0, "stopping removes the socket")
     }
 
-    @Test("serves a pane end to end: open, document, tile, state")
+    @Test("serves a pane end to end: open, state, queryState")
     func endToEnd() async throws {
         let server = try Self.makeServer()
         defer { Self.cleanUp(server) }
@@ -117,49 +115,32 @@ struct PaneServerTests {
         let filePath = files.main.path(percentEncoded: false)
         let open = PaneMessage.open(
             PaneOpen(
-                file: filePath, size: PaneTests.size, theme: PaneTheme(palette: PaneTests.palette, isDark: true),
-                opener: "block:caller"))
+                file: filePath, rexBlock: PaneTests.block, rexSession: PaneTests.session, grid: PaneTests.grid,
+                theme: PaneTheme(palette: PaneTests.palette, isDark: true), opener: PaneTests.opener))
         let result = try await Task.detached { () throws -> Served in
             let client = try Client(path: path)
             try client.send(open)
-            var document: PaneDocument?
-            while document == nil, let message = try client.next() {
-                if case .document(let received) = message {
-                    document = received
+            func nextState() throws -> PaneState? {
+                while let message = try client.next() {
+                    if case .state(let state) = message {
+                        return state
+                    }
                 }
+                return nil
             }
-            guard let document else {
-                return Served()
-            }
-            try client.send(.requestTiles(PaneTileRequest(generation: document.generation, top: 0, bottom: 1024)))
-            var tile: PaneTile?
-            while tile == nil, let message = try client.next() {
-                if case .tile(let received) = message {
-                    tile = received
-                }
-            }
+            let shown = try nextState()
             try client.send(.queryState)
-            var state: PaneState?
-            while state == nil, let message = try client.next() {
-                if case .state(let received) = message {
-                    state = received
-                }
-            }
-            let readable = tile.map { SharedMemory.read(name: $0.sharedMemoryName, count: 800 * 1024 * 4) != nil }
-            return Served(document: document, tile: tile, state: state, isReadable: readable ?? false)
+            return Served(shown: shown, queried: try nextState())
         }.value
-        let document = try #require(result.document)
-        #expect(document.title == "Main")
-        let tile = try #require(result.tile)
-        #expect(tile.width == 800 && tile.height == 1024)
-        #expect(result.isReadable, "the tile's pixels are in shared memory")
-        let state = try #require(result.state)
-        #expect(state.file == filePath)
-        #expect(state.opener == "block:caller")
+        let shown = try #require(result.shown)
+        #expect(shown.title == "Main")
+        #expect(shown.file == filePath)
+        let queried = try #require(result.queried)
+        #expect(queried.file == filePath)
+        #expect(queried.opener == PaneTests.opener)
 
         // The client went away (its socket closed with it): the session ends.
         try await PaneTests.waitUntil { server.sessions.isEmpty }
-        #expect(!SharedMemory.exists(name: tile.sharedMemoryName))
     }
 
     @Test(

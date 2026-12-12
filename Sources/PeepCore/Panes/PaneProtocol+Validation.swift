@@ -17,13 +17,9 @@ public enum PaneLimits {
     public static let maximumPath = 4096
     public static let maximumText = 8192
     public static let maximumFindQuery = 1024
-    public static let maximumLinksPerTile = 4096
-    /// Pane and tile sizes in pixels, and the page's height.
-    public static let maximumPanePixels = 16384
-    public static let maximumPagePixels = 10_000_000
-    public static let scales: ClosedRange<Double> = 1...4
-    /// POSIX shared memory names: `PSHMNAMLEN` is 31 on macOS.
-    public static let maximumSharedMemoryName = 31
+    /// A terminal grid's rows and columns, and a cell's size in pixels.
+    public static let gridCells: ClosedRange<Int> = 1...4096
+    public static let cellPixels: ClosedRange<Int> = 0...1024
 }
 
 extension PaneMessage {
@@ -32,40 +28,32 @@ extension PaneMessage {
         switch self {
         case .open(let open):
             try Check.path(open.file)
-            try Check.size(open.size)
+            try Check.rexID(open.rexBlock, kind: "block")
+            try Check.rexID(open.rexSession, kind: "session")
+            try Check.grid(open.grid)
             try Check.theme(open.theme)
-            try Check.optionalText(open.opener, limit: Check.blockIDLimit, "opener")
-        case .resize(let size):
-            try Check.size(size)
+            if let opener = open.opener {
+                try Check.rexID(opener, kind: "block")
+            }
+        case .resize(let grid):
+            try Check.grid(grid)
         case .theme(let theme):
             try Check.theme(theme)
-        case .requestTiles(let request):
-            try Check.generation(request.generation)
-            try Check.range(request.top, 0...PaneLimits.maximumPagePixels, "top")
-            try Check.range(request.bottom, request.top...PaneLimits.maximumPagePixels, "bottom")
-        case .click(let point):
-            try Check.generation(point.generation)
-            try Check.range(point.left, 0...PaneLimits.maximumPanePixels, "left")
-            try Check.range(point.top, 0...PaneLimits.maximumPagePixels, "top")
         case .command(let command):
             try Check.command(command)
         case .queryState:
             break
-        case .document(let document):
-            try Check.generation(document.generation)
-            try Check.range(document.pixelWidth, 1...PaneLimits.maximumPanePixels, "pixelWidth")
-            try Check.range(document.pixelHeight, 1...PaneLimits.maximumPagePixels, "pixelHeight")
-            try Check.path(document.file)
-            try Check.text(document.title, limit: PaneLimits.maximumText, "title")
-            try Check.range(document.top, 0...PaneLimits.maximumPagePixels, "top")
-        case .tile(let tile):
-            try Check.tile(tile)
         case .state(let state):
             try Check.path(state.file)
+            try Check.text(state.title, limit: PaneLimits.maximumText, "title")
             guard state.openedAt.isFinite, state.openedAt >= 0 else {
                 throw PaneProtocolError("openedAt is not a time.")
             }
-            try Check.optionalText(state.opener, limit: Check.blockIDLimit, "opener")
+            if let opener = state.opener {
+                try Check.rexID(opener, kind: "block")
+            }
+        case .overlay(let overlay):
+            try Check.optionalText(overlay.reason, limit: PaneLimits.maximumText, "reason")
         case .status(let text):
             try Check.optionalText(text, limit: PaneLimits.maximumText, "status")
         case .failure(let text):
@@ -75,16 +63,12 @@ extension PaneMessage {
 }
 
 private enum Check {
-    static let blockIDLimit = 256
+    static let themeIDLimit = 256
 
     static func range(_ value: Int, _ range: ClosedRange<Int>, _ name: String) throws {
         guard range.contains(value) else {
             throw PaneProtocolError("\(name) is out of range.")
         }
-    }
-
-    static func generation(_ value: Int) throws {
-        try range(value, 0...Int(Int32.max), "generation")
     }
 
     static func text(_ value: String, limit: Int, _ name: String) throws {
@@ -106,57 +90,41 @@ private enum Check {
         }
     }
 
-    static func size(_ size: PaneSize) throws {
-        try range(size.pixelWidth, 1...PaneLimits.maximumPanePixels, "pixelWidth")
-        try range(size.pixelHeight, 1...PaneLimits.maximumPanePixels, "pixelHeight")
-        guard PaneLimits.scales.contains(size.scale) else {
-            throw PaneProtocolError("scale is out of range.")
+    /// A Rex id: `kind:` and a UUID's letters, digits, and dashes.
+    static func rexID(_ value: String, kind: String) throws {
+        let prefix = kind + ":"
+        let rest = value.utf8.dropFirst(prefix.utf8.count)
+        guard value.hasPrefix(prefix), (1...64).contains(rest.count), rest.allSatisfy(isIDByte) else {
+            throw PaneProtocolError("\(kind) is not a Rex \(kind) id.")
         }
     }
 
+    static func grid(_ grid: PaneGrid) throws {
+        try range(grid.columns, PaneLimits.gridCells, "columns")
+        try range(grid.rows, PaneLimits.gridCells, "rows")
+        try range(grid.cellWidth, PaneLimits.cellPixels, "cellWidth")
+        try range(grid.cellHeight, PaneLimits.cellPixels, "cellHeight")
+    }
+
     static func theme(_ theme: PaneTheme) throws {
-        try optionalText(theme.themeID, limit: blockIDLimit, "themeID")
+        try optionalText(theme.themeID, limit: themeIDLimit, "themeID")
     }
 
     static func command(_ command: PaneCommand) throws {
         switch command {
-        case .popOut(let top), .scrolled(let top):
-            try range(top, 0...PaneLimits.maximumPagePixels, "top")
         case .find(let query):
             try text(query, limit: PaneLimits.maximumFindQuery, "find")
-        case .back, .forward, .zoomIn, .zoomOut, .zoomReset, .findNext, .findPrevious, .endFind:
+        case .scroll, .back, .forward, .zoomIn, .zoomOut, .zoomReset, .findNext, .findPrevious, .endFind, .copy,
+            .popOut:
             break
         }
     }
 
-    static func tile(_ tile: PaneTile) throws {
-        try generation(tile.generation)
-        try range(tile.top, 0...PaneLimits.maximumPagePixels, "top")
-        try range(tile.width, 1...PaneLimits.maximumPanePixels, "width")
-        try range(tile.height, 1...PaneLimits.maximumPanePixels, "height")
-        let name = tile.sharedMemoryName.utf8
-        guard name.count >= 2, name.count <= PaneLimits.maximumSharedMemoryName, name.first == UInt8(ascii: "/"),
-            name.dropFirst().allSatisfy(isNameByte)
-        else {
-            throw PaneProtocolError("sharedMemoryName is not a shared memory name.")
-        }
-        guard tile.links.count <= PaneLimits.maximumLinksPerTile else {
-            throw PaneProtocolError("Too many links.")
-        }
-        for link in tile.links {
-            try range(link.left, 0...PaneLimits.maximumPanePixels, "link left")
-            try range(link.top, 0...PaneLimits.maximumPagePixels, "link top")
-            try range(link.width, 0...PaneLimits.maximumPanePixels, "link width")
-            try range(link.height, 0...PaneLimits.maximumPanePixels, "link height")
-            try text(link.url, limit: PaneLimits.maximumText, "link url")
-        }
-    }
-
-    /// Letters, digits, `.`, `_`, `-`.
-    private static func isNameByte(_ byte: UInt8) -> Bool {
+    /// Lowercase and uppercase hex letters, digits, `-`.
+    private static func isIDByte(_ byte: UInt8) -> Bool {
         switch byte {
-        case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
-            UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "-"):
+        case UInt8(ascii: "a")...UInt8(ascii: "f"), UInt8(ascii: "A")...UInt8(ascii: "F"),
+            UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "-"):
             true
         default:
             false

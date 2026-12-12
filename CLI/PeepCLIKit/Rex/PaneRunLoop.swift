@@ -75,7 +75,7 @@ final class PaneRunLoop {
         return carryOut(viewer.receive([event], pending: parser.isPending, now: now()))
     }
 
-    /// Keys, mouse, and replies from the terminal; its end ends the viewer.
+    /// Keys and replies from the terminal; its end ends the viewer.
     private func terminalInput() -> PaneViewer.Quit? {
         guard let bytes = terminal.read() else {
             return .normal
@@ -103,12 +103,9 @@ final class PaneRunLoop {
         return nil
     }
 
-    /// Writes, sends, and unlinks what `output` asks; how to quit, when it quits.
+    /// Writes and sends what `output` asks; how to quit, when it quits.
     private func carryOut(_ output: PaneViewer.Output) -> PaneViewer.Quit? {
         terminal.write(output.terminal)
-        for name in output.unlink {
-            shm_unlink(name)
-        }
         for message in output.messages {
             do {
                 try connection.send(message)
@@ -121,7 +118,7 @@ final class PaneRunLoop {
 
     /// Restores the terminal; the failure message, if any.
     private func finish(_ quit: PaneViewer.Quit) -> String? {
-        terminal.write(TerminalModes.exit(deleting: viewer.tiles.values.map(\.imageID)))
+        terminal.write(TerminalModes.exit)
         terminal.restore()
         if case .failure(let message) = quit {
             return message

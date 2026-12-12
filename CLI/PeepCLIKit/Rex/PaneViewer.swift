@@ -5,17 +5,15 @@ import PeepCore
 /// app messages out. No I/O: `PaneRunLoop` feeds it and carries out what it returns, so tests
 /// drive it directly.
 ///
-/// The page is drawn from tiles the app renders (`PaneConversation`): each tile is a kitty image
-/// shown with a placement of the part that's on screen, so scrolling only moves placements. The
-/// last row is a status line.
+/// The app lays its own window with the page over the pane (`PaneConversation`), so the viewer
+/// only forwards keys and draws the last row, a status line, and its own screen underneath (shown
+/// while the app's window isn't).
 struct PaneViewer {
     /// What a call asks the run loop to do.
     struct Output: Equatable {
         /// Bytes for the terminal.
         var terminal = ""
         var messages: [PaneMessage] = []
-        /// Tile memory the viewer won't hand to the terminal (a stale tile): unlink it.
-        var unlink: [String] = []
         /// End the viewer.
         var quit: Quit?
     }
@@ -26,18 +24,23 @@ struct PaneViewer {
         case failure(String)
     }
 
-    /// The pane's size: cells, and pixels of the whole text area.
+    /// The pane's size: cells, and pixels of the whole text area (0 when the terminal doesn't say).
     struct Geometry: Equatable {
         var rows: Int
         var columns: Int
         var pixelWidth: Int
         var pixelHeight: Int
 
-        var cellHeight: Int { max(pixelHeight / max(rows, 1), 1) }
-        var cellWidth: Int { max(pixelWidth / max(columns, 1), 1) }
-        /// Pixels above the status line.
-        var viewportHeight: Int { max(rows - 1, 1) * cellHeight }
-        var isUsable: Bool { rows >= 2 && columns >= 1 && pixelWidth > 0 && pixelHeight > 0 }
+        var isUsable: Bool { rows >= 2 && columns >= 1 }
+
+        /// The grid as the app takes it.
+        var grid: PaneGrid {
+            PaneGrid(
+                columns: min(columns, PaneLimits.gridCells.upperBound),
+                rows: min(rows, PaneLimits.gridCells.upperBound),
+                cellWidth: min(pixelWidth / max(columns, 1), PaneLimits.cellPixels.upperBound),
+                cellHeight: min(pixelHeight / max(rows, 1), PaneLimits.cellPixels.upperBound))
+        }
     }
 
     enum Phase: Equatable {
@@ -48,47 +51,27 @@ struct PaneViewer {
         case showing
     }
 
-    /// A tile the terminal holds.
-    struct Tile: Equatable {
-        var imageID: UInt32
-        var generation: Int
-        var height: Int
-        var links: [PaneLink]
-        /// Where it's placed now (`sourceTop`, `sourceHeight`, `row`, `offset`), or nil.
-        var placement: [Int]?
-    }
-
     static let resizeDelay = 0.08
     static let queryTimeout = 0.5
     static let escapeTimeout = 0.05
-    static let scrollReportDelay = 0.25
-    /// Tiles kept beyond the ones on screen, each way.
-    static let keptTiles = 4
-    static let prefetchedTiles = 1
 
     let file: String
+    let pane: RexPaneID
     let opener: String?
     let themeID: String?
     var geometry: Geometry
-    let scale: Double
 
     private(set) var phase = Phase.querying
-    private(set) var document: PaneDocument?
-    /// The page pixel row at the top of the viewport.
-    var top = 0
-    /// The top the app knows: the last `document`'s, or the last `scrolled` sent.
-    var reportedTop = 0
-    var tiles: [Int: Tile] = [:]
-    var requested: Set<Int> = []
-    var nextImageID: UInt32
+    /// What the pane shows, from the app's last `state`.
+    private(set) var state: PaneState?
+    /// Whether the app's window covers the pane, and why not when it doesn't.
+    private(set) var overlay = PaneOverlay(isShown: false)
     private var replies: [TerminalColorReply] = []
     private var isDark = true
     private var palette: TerminalPalette?
     /// Re-querying the terminal's colors (`r`, or an appearance change) after the first time.
     private var requerying = false
     var deadlines = Deadlines()
-    var press: (left: Int, top: Int)?
-    var hoveredURL: String?
     var statusMessage: String?
     var findInput: String?
     var findActive = false
@@ -98,22 +81,16 @@ struct PaneViewer {
         var query: Double?
         var resize: Double?
         var escape: Double?
-        /// When to tell the app where the view is (`scrolled`), once scrolling settles.
-        var scroll: Double?
 
-        var next: Double? { [query, resize, escape, scroll].compactMap(\.self).min() }
+        var next: Double? { [query, resize, escape].compactMap(\.self).min() }
     }
 
-    init(
-        file: String, opener: String?, themeID: String?, geometry: Geometry, scale: Double,
-        firstImageID: UInt32 = 1 << 24
-    ) {
+    init(file: String, pane: RexPaneID, opener: String?, themeID: String?, geometry: Geometry) {
         self.file = file
+        self.pane = pane
         self.opener = opener
         self.themeID = themeID
         self.geometry = geometry
-        self.scale = scale
-        self.nextImageID = firstImageID
     }
 
     // MARK: Starting
@@ -121,7 +98,7 @@ struct PaneViewer {
     /// The opening output: the alternate screen, input modes, and the color and size queries.
     mutating func start(now: Double) -> Output {
         var output = Output()
-        output.terminal = TerminalModes.enter + Self.queries + statusLine("Opening…")
+        output.terminal = TerminalModes.enter + Self.queries + screen()
         deadlines.query = now + Self.queryTimeout
         return output
     }
@@ -152,15 +129,15 @@ struct PaneViewer {
             return
         }
         guard geometry.isUsable else {
-            output.quit = .failure("the pane is too small, or the terminal doesn't report its size in pixels")
+            output.quit = .failure("the pane is too small")
             return
         }
         phase = .opening
-        output.messages.append(.open(PaneOpen(file: file, size: paneSize, theme: theme, opener: opener)))
-    }
-
-    var paneSize: PaneSize {
-        PaneSize(pixelWidth: geometry.pixelWidth, pixelHeight: geometry.viewportHeight, scale: scale)
+        output.messages.append(
+            .open(
+                PaneOpen(
+                    file: file, rexBlock: pane.block, rexSession: pane.session, grid: geometry.grid, theme: theme,
+                    opener: opener)))
     }
 
     // MARK: Events
@@ -174,11 +151,8 @@ struct PaneViewer {
         if let resize = deadlines.resize, now >= resize {
             deadlines.resize = nil
             if phase != .querying {
-                output.messages.append(.resize(paneSize))
+                output.messages.append(.resize(geometry.grid))
             }
-        }
-        if let scroll = deadlines.scroll, now >= scroll {
-            reportScroll(into: &output)
         }
         if let escape = deadlines.escape, now >= escape {
             deadlines.escape = nil
@@ -199,7 +173,6 @@ struct PaneViewer {
             }
         }
         deadlines.escape = pending ? now + Self.escapeTimeout : nil
-        scheduleScrollReport(now: now)
         return output
     }
 
@@ -223,13 +196,11 @@ struct PaneViewer {
             }
         case .resize(let rows, let columns, let pixelHeight, let pixelWidth):
             resize(Geometry(rows: rows, columns: columns, pixelWidth: pixelWidth, pixelHeight: pixelHeight), now: now)
-            output.terminal += "\u{1B}[2J" + redraw(forced: true)
-        case .graphics(let imageID, let message):
-            graphicsReply(imageID: imageID, message: message, into: &output)
+            output.terminal += screen()
         case .key(let key):
             self.key(key, now: now, into: &output)
-        case .mouse(let mouse):
-            self.mouse(mouse, into: &output)
+        case .graphics, .mouse:
+            break
         }
     }
 
@@ -257,37 +228,24 @@ struct PaneViewer {
     mutating func receive(_ message: PaneMessage) -> Output {
         var output = Output()
         switch message {
-        case .document(let document):
-            let isFirst = self.document == nil
-            self.document = document
+        case .state(let state):
+            self.state = state
             phase = .showing
-            requested.removeAll()
-            top = clamped(document.top)
-            reportedTop = top
-            deadlines.scroll = nil
-            if isFirst {
-                output.terminal += "\u{1B}[2J"
-            }
-            // Tiles past the new page's end can't be updated: drop them.
-            for (index, tile) in tiles where index * PaneConversation.tileHeight >= document.pixelHeight {
-                output.terminal += KittyGraphics.delete(imageID: tile.imageID)
-                tiles[index] = nil
-            }
-            output.terminal += redraw(forced: true)
-            output.messages += requests()
-        case .tile(let tile):
-            show(tile, into: &output)
+            output.terminal += statusLine()
+        case .overlay(let overlay):
+            self.overlay = overlay
+            output.terminal += screen()
         case .status(let text):
             statusMessage = text
             output.terminal += statusLine()
         case .failure(let text):
-            if document == nil {
+            if state == nil {
                 output.quit = .failure(text)
             } else {
                 statusMessage = text
                 output.terminal += statusLine()
             }
-        case .state, .open, .resize, .theme, .requestTiles, .click, .command, .queryState:
+        case .open, .resize, .theme, .command, .queryState:
             break
         }
         return output

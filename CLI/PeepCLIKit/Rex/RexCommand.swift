@@ -1,4 +1,3 @@
-import AppKit
 import ArgumentParser
 import Foundation
 import PeepCore
@@ -29,15 +28,16 @@ public struct RexCommand: AsyncParsableCommand {
     }
 }
 
-/// `peep rex view FILE`: the document in this pane, drawn by Peep.app (#133).
+/// `peep rex view FILE`: the document in this pane, shown by Peep.app in a window it lays over
+/// the pane (M8).
 struct RexViewCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "view",
         abstract: "Show a Markdown file in this terminal pane.",
         discussion: """
-            Peep.app renders the page (it starts hidden if it isn't running) and the pane shows it \
-            with the kitty graphics protocol. Colors follow the terminal's unless --theme picks a \
-            Peep theme. Press ? in the pane for its keys, q to quit.
+            Peep.app shows the page over the pane (it starts hidden if it isn't running). Colors \
+            follow the terminal's unless --theme picks a Peep theme. Press ? in the pane for its \
+            keys, q to quit.
             """
     )
 
@@ -70,13 +70,16 @@ struct RexViewCommand: AsyncParsableCommand {
             throw CLIError("\(file): no such readable file", status: ExitStatus.noInput)
         }
         let terminal = try TerminalSession()
+        guard let pane = Self.rexPane() else {
+            throw CLIError("run peep rex view in a Rex pane", status: ExitStatus.usage)
+        }
         guard let geometry = terminal.geometry() else {
             throw CLIError("can't read the pane's size", status: ExitStatus.ioError)
         }
         let connection = try await Self.connect()
         let viewer = PaneViewer(
-            file: url.path(percentEncoded: false), opener: opener,
-            themeID: theme?.trimmingCharacters(in: .whitespaces), geometry: geometry, scale: Self.scale())
+            file: url.path(percentEncoded: false), pane: pane, opener: opener,
+            themeID: theme?.trimmingCharacters(in: .whitespaces), geometry: geometry)
         try terminal.enterRawMode()
         let loop = try PaneRunLoop(terminal: terminal, connection: connection, viewer: viewer)
         if let failure = loop.run() {
@@ -99,15 +102,13 @@ struct RexViewCommand: AsyncParsableCommand {
         return try await PaneConnection.connect(toAppAt: app, home: FileManager.default.homeDirectoryForCurrentUser)
     }
 
-    /// Device pixels per CSS pixel: the main screen's (2 on Retina), so the page's type is as
-    /// large as in a window. Debug builds: `PEEP_TEST_PANE_SCALE` sets it.
-    private static func scale() -> Double {
-        #if DEBUG
-            if let text = ProcessInfo.processInfo.environment["PEEP_TEST_PANE_SCALE"], let value = Double(text) {
-                return min(max(value, PaneLimits.scales.lowerBound), PaneLimits.scales.upperBound)
-            }
-        #endif
-        let value = NSScreen.main?.backingScaleFactor ?? 2
-        return min(max(Double(value), PaneLimits.scales.lowerBound), PaneLimits.scales.upperBound)
+    /// The Rex pane this runs in: `REX_BLOCK` and `REX_SESSION`, which Rex sets in every pane.
+    static func rexPane(environment: [String: String] = ProcessInfo.processInfo.environment) -> RexPaneID? {
+        guard let block = environment["REX_BLOCK"], block.hasPrefix("block:"),
+            let session = environment["REX_SESSION"], session.hasPrefix("session:")
+        else {
+            return nil
+        }
+        return RexPaneID(block: block, session: session)
     }
 }

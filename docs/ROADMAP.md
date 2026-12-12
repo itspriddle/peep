@@ -1044,11 +1044,14 @@ Peep's rendered page inside a pane of [Rex](https://www.superlogical.com/rex), t
 multiplexer, like rexworks' md-viewer but with Peep's own renderer and no editor features.
 Tracking issue #136, integration branch `feature/m8-rex-panes`.
 
-- The pane runs `peep rex view FILE`, a thin terminal client: raw input, kitty graphics, the
-  pane's colors (OSC 10/11/4, mode 2031). Peep.app renders: a `PaneServer` socket, and per pane
-  an unregistered `MarkdownDocument` (live reload, settings, preprocessors) and an offscreen
-  web view whose page is drawn as tiles (`WKWebView.pdf` per rect, rasterized) into shared
-  memory the terminal reads (`t=s`). The client caches tiles and scrolls locally.
+- The pane runs `peep rex view FILE`, a thin terminal client: raw input, the pane's colors
+  (OSC 10/11/4, mode 2031), keys forwarded to the app, the last row a status line. Peep.app
+  shows the page in a borderless, non-activating window laid over the pane's body (as
+  [rexweb](https://github.com/acoyfellow/rexweb) does for web pages): a `PaneServer` socket,
+  and per pane an unregistered `MarkdownDocument` (live reload, settings, preprocessors) and a
+  `WebViewCoordinator`, placed by following Rex's layout (`rex events`, `session.view`, the
+  pane's grid, Rex's window). Scrolling, selection, links, and diagrams are WebKit's own; Rex
+  stays the active app.
 - Colors follow the terminal by default (`Theme.terminal`, generated from the palette, CSS from
   `ThemeColor.hex` only); `--theme` picks a Peep theme. A document's `peep.theme` doesn't
   apply in panes.
@@ -1060,8 +1063,10 @@ Tracking issue #136, integration branch `feature/m8-rex-panes`.
 - Clicks in Rex: with Peep the default Markdown app and Settings > Reading's new setting on,
   an Open Documents event sent by Rex goes to `peep rex open` instead of a window; every other
   open is unchanged. `peep rex setup` and `peep rex doctor`.
-- Starts with a spike: Rex's kitty graphics support (`t=s`, source-rect placements), color
-  replies, pixel mouse; offscreen PDF tile fidelity; the sender of a Rex click on cold launch.
+- Starts with a spike: Rex's terminal support, color replies, and the sender of a Rex click on
+  cold launch. A first version drew the page as kitty graphics tiles (offscreen
+  `WKWebView.pdf` per rect, in shared memory); it worked but scrolled slowly and couldn't draw
+  diagrams offscreen, so it was replaced by the overlay window.
 - Out of scope: remote Rex servers, editing, an agent skill installer, a Cmd-F binding in Rex's
   config.
 

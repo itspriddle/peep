@@ -1,61 +1,59 @@
 import AppKit
 import PeepCore
 
-/// One Rex pane's document, as Peep.app renders it for `peep rex view` (M8, #132): the
-/// conversation of `PaneConversation` on one connection.
+/// One Rex pane's document, as Peep.app shows it for `peep rex view` (M8): the conversation of
+/// `PaneConversation` on one connection.
 ///
 /// The session owns a `MarkdownDocument` that no `NSDocumentController` knows (so opening the
 /// same file in a window never finds it, and it never shows in Open Recent), with live reload
-/// and Settings re-renders like a window's, and a `PaneRenderer` for its page. Links to other
-/// Markdown files open in the same pane, with back and forward. The document's `peep.theme`
-/// doesn't apply: the pane shows the terminal's colors, or the theme the client named.
+/// and Settings re-renders like a window's, and a `PaneRenderer` whose window `PanePlacing`
+/// keeps over the pane. Links to other Markdown files open in the same pane, with back and
+/// forward. The document's `peep.theme` doesn't apply: the pane shows the terminal's colors,
+/// or the theme the client named.
 ///
-/// Every step that touches the page runs in order (`enqueue`), so a tile is always cut from
-/// the page its generation names. The pane client's scroll position (`scrolled`) is what a live
-/// reload, a resize, a theme change, zoom, and find keep or start from.
+/// Every step that touches the page runs in order (`enqueue`).
 @MainActor
 final class PaneSession {
     /// A file shown in the pane, and where the reader was in it (for back and forward).
-    private struct Visit {
+    struct Visit {
         var file: URL
-        var top: Int
+        var sourceLine: Double?
     }
 
     /// Where the view goes after a page is shown.
     enum Position {
-        /// A pixel row (a new file: 0; back or forward: where the reader was).
-        case top(Int)
+        /// A source line (back or forward: where the reader was), or the top (nil).
+        case line(Double?)
         /// A heading or anchor.
         case fragment(String)
-        /// The reading position the client reported, kept through the change.
+        /// Wherever the page swap leaves it (a live reload or Settings change).
         case keep
     }
 
     let send: @MainActor (PaneMessage) -> Void
     private let disconnect: @MainActor () -> Void
     private let themeSettings: ThemeSettings
-    let tiles: PaneTileStore
+    private let placing: any PanePlacing
     let openedAt = Date()
     private(set) var renderer: PaneRenderer?
     private(set) var document: MarkdownDocument?
+    private(set) var pane: RexPaneID?
     private(set) var opener: String?
-    private var history: [Visit] = []
-    private var historyIndex = 0
-    var generation = 0
-    /// The client's view top, in pane pixels (its last `scrolled`, or the last `document`'s).
-    var reportedTop = 0
-    var pageHeight = 1
+    var history: [Visit] = []
+    var historyIndex = 0
     /// The search in progress, if any.
     var find: PaneFindState?
+    /// Where the next page shown goes; `.keep` once used.
+    var pendingPosition: Position = .keep
     private var steps: Task<Void, Never>?
     private(set) var hasEnded = false
 
     init(
-        themeSettings: ThemeSettings = .shared, tiles: PaneTileStore = PaneTileStore(),
+        themeSettings: ThemeSettings = .shared, placing: any PanePlacing = NoPanePlacing(),
         send: @escaping @MainActor (PaneMessage) -> Void, disconnect: @escaping @MainActor () -> Void
     ) {
         self.themeSettings = themeSettings
-        self.tiles = tiles
+        self.placing = placing
         self.send = send
         self.disconnect = disconnect
     }
@@ -75,28 +73,20 @@ final class PaneSession {
         switch message {
         case .open(let open):
             start(open)
-        case .resize(let size):
-            enqueue { await $0.relayout { $0.renderer?.resize(to: size) } }
+        case .resize(let grid):
+            if let pane {
+                placing.update(pane, grid: grid)
+            }
         case .theme(let theme):
             enqueue { session in
                 let (resolved, isDark) = session.resolve(theme)
                 await session.relayout { await $0.renderer?.show(resolved, isDark: isDark) }
             }
-        case .requestTiles(let request):
-            enqueue { await $0.sendTile(request) }
-        case .click(let point):
-            enqueue { await $0.click(point) }
         case .command(let command):
             handle(command)
         case .queryState:
-            if let file {
-                send(
-                    .state(
-                        PaneState(
-                            file: file.path(percentEncoded: false), openedAt: openedAt.timeIntervalSince1970,
-                            opener: opener)))
-            }
-        case .document, .tile, .state, .status, .failure:
+            sendState()
+        case .state, .overlay, .status, .failure:
             // App-to-client messages; a client that sends one is broken.
             fail("Unexpected message.")
         }
@@ -104,8 +94,9 @@ final class PaneSession {
 
     private func handle(_ command: PaneCommand) {
         switch command {
-        case .scrolled(let top):
-            reportedTop = top
+        case .scroll, .copy:
+            // The overlay's own commands (#132's rework).
+            break
         case .back:
             go(by: -1)
         case .forward:
@@ -116,8 +107,8 @@ final class PaneSession {
             zoom { PageZoom.smaller(than: $0) }
         case .zoomReset:
             zoom { _ in PageZoom.actualSize }
-        case .popOut(let top):
-            enqueue { await $0.popOut(top: top) }
+        case .popOut:
+            enqueue { await $0.popOut() }
         case .find(let query):
             enqueue { await $0.search(query) }
         case .findNext:
@@ -129,8 +120,7 @@ final class PaneSession {
         }
     }
 
-    /// Ends the pane: no more messages, the document closed, tiles the terminal didn't take
-    /// unlinked.
+    /// Ends the pane: no more messages, the window and the document closed.
     func end() {
         guard !hasEnded else {
             return
@@ -138,9 +128,24 @@ final class PaneSession {
         hasEnded = true
         steps?.cancel()
         steps = nil
+        if let pane {
+            placing.stopFollowing(pane)
+        }
         closeDocument()
         renderer?.close()
-        tiles.removeAll()
+    }
+
+    func sendState() {
+        guard let file else {
+            return
+        }
+        let title = document?.content?.page.title ?? ""
+        send(
+            .state(
+                PaneState(
+                    file: file.path(percentEncoded: false),
+                    title: Self.clipped(title.isEmpty ? file.lastPathComponent : title),
+                    openedAt: openedAt.timeIntervalSince1970, opener: opener)))
     }
 
     // MARK: Opening
@@ -152,15 +157,32 @@ final class PaneSession {
         }
         opener = open.opener
         let (theme, isDark) = resolve(open.theme)
-        renderer = PaneRenderer(size: open.size, theme: theme, isDark: isDark)
-        renderer?.coordinator.webContentProcessDidTerminate = { [weak self] in
+        let renderer = PaneRenderer(theme: theme, isDark: isDark)
+        self.renderer = renderer
+        renderer.coordinator.webContentProcessDidTerminate = { [weak self] in
             self?.webContentProcessDidTerminate()
         }
-        visit(URL(filePath: open.file), fragment: nil, top: 0, addsToHistory: true)
+        let pane = RexPaneID(block: open.rexBlock, session: open.rexSession)
+        self.pane = pane
+        placing.follow(pane, grid: open.grid) { [weak self] placement in
+            self?.place(placement)
+        }
+        visit(URL(filePath: open.file), fragment: nil, line: nil, addsToHistory: true)
+    }
+
+    private func place(_ placement: PanePlacement?) {
+        guard let renderer, !hasEnded else {
+            return
+        }
+        let wasShown = renderer.placement != nil
+        renderer.place(placement)
+        if wasShown != (placement != nil) {
+            send(.overlay(PaneOverlay(isShown: placement != nil)))
+        }
     }
 
     /// Opens `url` in the pane, replacing the document shown.
-    func visit(_ url: URL, fragment: String?, top: Int, addsToHistory: Bool) {
+    func visit(_ url: URL, fragment: String?, line: Double?, addsToHistory: Bool) {
         let document: MarkdownDocument
         do {
             let type = try NSDocumentController.shared.typeForContents(of: url)
@@ -176,10 +198,9 @@ final class PaneSession {
         }
         if addsToHistory {
             if !history.isEmpty {
-                history[historyIndex].top = reportedTop
                 history.removeSubrange((historyIndex + 1)...)
             }
-            history.append(Visit(file: url, top: 0))
+            history.append(Visit(file: url, sourceLine: nil))
             historyIndex = history.count - 1
         }
         closeDocument()
@@ -189,14 +210,11 @@ final class PaneSession {
         renderer?.coordinator.documentFileURL = url
         document.addContentObserver(self)
         document.startLiveReload()
-        pendingPosition = fragment.map(Position.fragment) ?? .top(top)
+        pendingPosition = fragment.map(Position.fragment) ?? .line(line)
         if document.content != nil {
             documentContentDidChange()
         }
     }
-
-    /// Where the next page shown goes; `.keep` once used.
-    var pendingPosition: Position = .keep
 
     private func closeDocument() {
         document?.removeContentObserver(self)
@@ -209,10 +227,14 @@ final class PaneSession {
         guard history.indices.contains(index) else {
             return
         }
-        history[historyIndex].top = reportedTop
-        historyIndex = index
-        let visit = history[index]
-        self.visit(visit.file, fragment: nil, top: visit.top, addsToHistory: false)
+        enqueue { session in
+            if let coordinator = session.renderer?.coordinator, coordinator.hasLoadedPage {
+                session.history[session.historyIndex].sourceLine = try? await coordinator.currentSourceLine()
+            }
+            session.historyIndex = index
+            let visit = session.history[index]
+            session.visit(visit.file, fragment: nil, line: visit.sourceLine, addsToHistory: false)
+        }
     }
 
     // MARK: Helpers

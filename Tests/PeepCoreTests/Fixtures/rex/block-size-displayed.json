@@ -1,0 +1,15 @@
+{
+  "columns": 145,
+  "rows": 59,
+  "cell_width_px": 16,
+  "cell_height_px": 33,
+  "owner": "client:00000000-0000-7000-8000-000000000001",
+  "desired": [
+    {
+      "client_id": "client:00000000-0000-7000-8000-000000000001",
+      "columns": 145,
+      "rows": 59,
+      "updated_at": "2026-12-11T23:00:00-05:00"
+    }
+  ]
+}

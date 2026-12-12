@@ -1,27 +1,21 @@
 import CryptoKit
 import Foundation
 
-/// What `peep rex view` and Peep.app agree on beyond the messages (M8, #132, #133): where the
-/// app listens, how the client launches it, and the order of a pane's conversation.
+/// What `peep rex view` and Peep.app agree on beyond the messages (M8): where the app listens,
+/// how the client launches it, and the order of a pane's conversation.
 ///
 /// 1. The client connects to `socketURL(home:app:)`. When nothing listens, it launches the app
 ///    hidden through Launch Services with `launchArguments` and retries for `launchTimeout`.
-/// 2. The client sends `open`, and the app answers `document` once the page is laid out (or
-///    `failure`). Every later re-render (live reload, Settings, `resize`, `theme`, zoom, find, a
-///    followed link, back or forward, an anchor) sends a new `document` with a higher
-///    generation and the `top` to scroll to; tiles of older generations are stale.
-/// 3. The client asks for the tiles it needs, one `requestTiles` per tile: `top` a multiple of
-///    `tileHeight`, `bottom` `top + tileHeight` or the page's height. The app answers each with
-///    one `tile` of that generation, or nothing if the generation is stale.
-/// 4. Clicks, commands, and `theme` go to the app at any time; `status` comes back for the
-///    status line. `queryState` gets `state` (a connection may send only that, then close:
-///    `peep rex open` asks each pane what it shows).
-/// 5. Either side closes the socket to end the pane; the app then closes the pane's document
-///    and unlinks any tile memory the terminal hasn't taken.
+/// 2. The client sends `open`. The app renders the document into a window it lays over the
+///    pane's Rex block (every row but the last), and sends `state` once the page is shown (or
+///    `failure`). It sends `overlay` whenever the window starts or stops covering the pane.
+/// 3. The client sends `resize` and `theme` as the terminal changes, and a `command` for each
+///    key the reader presses (the mouse goes straight to the app's window). `status` comes back
+///    for the status line. `queryState` gets `state` (a connection may send only that, then
+///    close: `peep rex open` asks each pane what it shows).
+/// 4. Either side closes the socket to end the pane; the app then closes the pane's window and
+///    document.
 public enum PaneConversation {
-    /// Tile height in pixels.
-    public static let tileHeight = 1024
-
     /// The argument the client launches the app with: the launch is only to serve panes, so the
     /// app shows no Open panel for it.
     public static let launchArguments = ["-PeepPaneLaunch", "YES"]

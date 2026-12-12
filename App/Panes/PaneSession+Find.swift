@@ -1,7 +1,7 @@
 import AppKit
 import PeepCore
 
-/// Find in a pane (M8, #132): the status line shows "N of M".
+/// Find in a pane (M8): the status line shows "N of M".
 extension PaneSession {
     // MARK: Find
 
@@ -13,9 +13,7 @@ extension PaneSession {
             await endFind()
             return
         }
-        try? await renderer.scroll(toPixel: reportedTop)
         await repeatFind(query)
-        await sendDocument(after: .keep)
         sendFindStatus()
     }
 
@@ -41,9 +39,7 @@ extension PaneSession {
         }
         let index = (current.index + offset + current.matchCount) % current.matchCount
         find?.index = index
-        try? await renderer.scroll(toPixel: reportedTop)
         try? await renderer.coordinator.selectMatch(at: index, reveal: true)
-        await sendDocument(after: .keep)
         sendFindStatus()
     }
 
@@ -54,8 +50,6 @@ extension PaneSession {
         find = nil
         try? await renderer.coordinator.clearMatches(selectingCurrent: false)
         send(.status(nil))
-        try? await renderer.scroll(toPixel: reportedTop)
-        await sendDocument(after: .keep)
     }
 
     func sendFindStatus() {

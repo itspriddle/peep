@@ -2,30 +2,20 @@ import Foundation
 
 /// The terminal modes `peep rex view` turns on, and back off on exit (#133).
 enum TerminalModes {
-    /// Alternate screen, hidden cursor, SGR mouse in pixels with motion (1000, 1003, 1006,
-    /// 1016), in-band resize reports (2048), appearance change reports (2031), and the kitty
-    /// keyboard protocol's disambiguated keys (`CSI > 1 u`, pushed).
+    /// Alternate screen, hidden cursor, in-band resize reports (2048), appearance change
+    /// reports (2031), and the kitty keyboard protocol's disambiguated keys (`CSI > 1 u`,
+    /// pushed). No mouse modes: the mouse goes to the app's window over the pane.
     static let enter =
         "\u{1B}[?1049h\u{1B}[?25l\u{1B}[2J"
-        + "\u{1B}[?1000h\u{1B}[?1003h\u{1B}[?1006h\u{1B}[?1016h"
         + "\u{1B}[?2048h\u{1B}[?2031h\u{1B}[>1u"
 
-    /// Undoes `enter`. `images` are deleted first, so nothing of the page stays behind.
-    static func exit(deleting images: [UInt32]) -> String {
-        images.map(KittyGraphics.delete(imageID:)).joined()
-            + "\u{1B}[<u\u{1B}[?2031l\u{1B}[?2048l"
-            + "\u{1B}[?1016l\u{1B}[?1006l\u{1B}[?1003l\u{1B}[?1000l"
-            + pointer("default") + "\u{1B}[0m\u{1B}[?25h\u{1B}[?1049l"
-    }
+    /// Undoes `enter`.
+    static let exit =
+        "\u{1B}[<u\u{1B}[?2031l\u{1B}[?2048l" + "\u{1B}[0m\u{1B}[?25h\u{1B}[?1049l"
 
     /// Synchronized update (mode 2026): the terminal shows a frame's changes at once.
     static let beginUpdate = "\u{1B}[?2026h"
     static let endUpdate = "\u{1B}[?2026l"
-
-    /// OSC 22: the mouse pointer's shape (`default`, `pointer`).
-    static func pointer(_ shape: String) -> String {
-        "\u{1B}]22;\(shape)\u{1B}\\"
-    }
 }
 
 /// Text for the status line.

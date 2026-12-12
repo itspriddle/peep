@@ -5,13 +5,16 @@ import Testing
 
 @testable import PeepApp
 
-/// Rex panes (M8, #132): Peep.app renders a document for `peep rex view` as tiles in shared
-/// memory, over the pane protocol.
+/// Rex panes (M8): Peep.app shows a document for `peep rex view` in a window laid over the pane,
+/// over the pane protocol.
 @MainActor
 @Suite("Rex panes", .serialized, .timeLimit(.minutes(2)))
 struct PaneTests {
-    static let size = PaneSize(pixelWidth: 800, pixelHeight: 600, scale: 2)
+    static let grid = PaneGrid(columns: 50, rows: 20, cellWidth: 16, cellHeight: 33)
     static let palette = TerminalPalette(foreground: ThemeColor(0xE0_E0_E0), background: ThemeColor(0x10_20_30))
+    static let block = "block:01a26768-c7ad-7e86-b8cd-39949f6cd895"
+    static let session = "session:01a25de3-9cf4-741e-a7f2-e4c0eba7700c"
+    static let opener = "block:01a2682a-a8a2-7680-bc44-c811d12b083a"
 
     /// A long document with a link to another file, an in-page link, and a heading far down.
     static func makeFiles() throws -> (main: URL, other: URL) {
@@ -34,15 +37,15 @@ struct PaneTests {
         var messages: [PaneMessage] = []
         var disconnected = false
 
-        var documents: [PaneDocument] {
+        var states: [PaneState] {
             messages.compactMap {
-                if case .document(let document) = $0 { document } else { nil }
+                if case .state(let state) = $0 { state } else { nil }
             }
         }
 
-        var tiles: [PaneTile] {
+        var overlays: [PaneOverlay] {
             messages.compactMap {
-                if case .tile(let tile) = $0 { tile } else { nil }
+                if case .overlay(let overlay) = $0 { overlay } else { nil }
             }
         }
 
@@ -53,17 +56,43 @@ struct PaneTests {
         }
     }
 
-    static func makeSession(_ recorder: Recorder, tiles: PaneTileStore = PaneTileStore()) -> PaneSession {
+    /// Records what the session asks of placement, and lets a test place the pane.
+    final class FakePanePlacing: PanePlacing {
+        var followed: [(pane: RexPaneID, grid: PaneGrid)] = []
+        var updates: [(pane: RexPaneID, grid: PaneGrid)] = []
+        var stopped: [RexPaneID] = []
+        private var handlers: [RexPaneID: @MainActor (PanePlacement?) -> Void] = [:]
+
+        func follow(_ pane: RexPaneID, grid: PaneGrid, onChange: @escaping @MainActor (PanePlacement?) -> Void) {
+            followed.append((pane, grid))
+            handlers[pane] = onChange
+        }
+
+        func update(_ pane: RexPaneID, grid: PaneGrid) {
+            updates.append((pane, grid))
+        }
+
+        func stopFollowing(_ pane: RexPaneID) {
+            stopped.append(pane)
+            handlers[pane] = nil
+        }
+
+        func place(_ pane: RexPaneID, _ placement: PanePlacement?) {
+            handlers[pane]?(placement)
+        }
+    }
+
+    static func makeSession(_ recorder: Recorder, placing: any PanePlacing = NoPanePlacing()) -> PaneSession {
         PaneSession(
-            tiles: tiles, send: { recorder.messages.append($0) }, disconnect: { recorder.disconnected = true })
+            placing: placing, send: { recorder.messages.append($0) }, disconnect: { recorder.disconnected = true })
     }
 
     static func open(_ file: URL, in session: PaneSession, theme: PaneTheme? = nil) {
         session.handle(
             .open(
                 PaneOpen(
-                    file: file.path(percentEncoded: false), size: size,
-                    theme: theme ?? PaneTheme(palette: palette, isDark: true), opener: "block:test")))
+                    file: file.path(percentEncoded: false), rexBlock: block, rexSession: Self.session, grid: grid,
+                    theme: theme ?? PaneTheme(palette: palette, isDark: true), opener: opener)))
     }
 
     /// Waits until `condition` holds, polling.
@@ -78,170 +107,148 @@ struct PaneTests {
         throw CancellationError()
     }
 
-    @Test("opens a file and sends its page: generation, size, title, top")
+    @Test("opens a file and sends its state once the page is shown")
     func opens() async throws {
         let files = try Self.makeFiles()
         let recorder = Recorder()
         let session = Self.makeSession(recorder)
         defer { session.end() }
         Self.open(files.main, in: session)
-        try await Self.waitUntil { !recorder.documents.isEmpty }
-        let document = try #require(recorder.documents.first)
-        #expect(document.generation == 1)
-        #expect(document.pixelWidth == 800)
-        #expect(document.pixelHeight > 3000, "a long page")
-        #expect(document.title == "Main")
-        #expect(document.top == 0)
-        #expect(document.file == files.main.path(percentEncoded: false))
+        try await Self.waitUntil { !recorder.states.isEmpty }
+        let state = try #require(recorder.states.first)
+        #expect(state.title == "Main")
+        #expect(state.file == files.main.path(percentEncoded: false))
+        #expect(state.opener == Self.opener)
+        #expect(session.renderer?.coordinator.hasLoadedPage == true)
         #expect(session.document?.fileURL == files.main)
         #expect(NSDocumentController.shared.document(for: files.main) == nil, "never registered")
         #expect(!recorder.disconnected)
+
+        session.handle(.queryState)
+        #expect(recorder.states.count == 2, "queryState answers at once")
     }
 
-    @Test("tiles are the pane's width in RGBA, drawn even far down the page, with their links")
-    func tiles() async throws {
+    @Test("follows the pane while it's open: its grid, resizes, and the end")
+    func following() async throws {
         let files = try Self.makeFiles()
         let recorder = Recorder()
-        let store = PaneTileStore()
-        let session = Self.makeSession(recorder, tiles: store)
-        defer { session.end() }
+        let placing = FakePanePlacing()
+        let session = Self.makeSession(recorder, placing: placing)
         Self.open(files.main, in: session)
-        try await Self.waitUntil { !recorder.documents.isEmpty }
-        let document = try #require(recorder.documents.first)
-        let tile = PaneConversation.tileHeight
-        let lastTop = (document.pixelHeight - 1) / tile * tile
-        session.handle(.requestTiles(PaneTileRequest(generation: 1, top: 0, bottom: tile)))
-        session.handle(.requestTiles(PaneTileRequest(generation: 1, top: lastTop, bottom: lastTop + tile)))
-        session.handle(.requestTiles(PaneTileRequest(generation: 0, top: 0, bottom: tile)))  // stale
-        try await Self.waitUntil { recorder.tiles.count == 2 }
-        await session.pendingSteps?.value
-        #expect(recorder.tiles.count == 2, "nothing for a stale generation")
+        let pane = RexPaneID(block: Self.block, session: Self.session)
+        #expect(placing.followed.map(\.pane) == [pane])
+        #expect(placing.followed.first?.grid == Self.grid)
 
-        let first = try #require(recorder.tiles.first { $0.top == 0 })
-        #expect(first.width == 800)
-        #expect(first.height == tile)
-        let last = try #require(recorder.tiles.first { $0.top == lastTop })
-        #expect(last.height == document.pixelHeight - lastTop, "the last tile stops at the page's end")
-        for drawn in [first, last] {
-            #expect(store.names.contains(drawn.sharedMemoryName))
-            let bytes = try #require(
-                SharedMemory.read(name: drawn.sharedMemoryName, count: drawn.width * drawn.height * 4))
-            #expect(Self.hasInk(bytes, background: Self.palette.background), "\(drawn.top) is drawn")
-        }
+        let resized = PaneGrid(columns: 80, rows: 30, cellWidth: 16, cellHeight: 33)
+        session.handle(.resize(resized))
+        #expect(placing.updates.map(\.pane) == [pane])
+        #expect(placing.updates.first?.grid == resized)
 
-        let urls = first.links.map(\.url)
-        #expect(urls.contains { $0.hasPrefix("file://") && $0.hasSuffix("/other.md") }, "\(urls)")
-        #expect(urls.contains { $0.hasSuffix("#far-away") })
-        #expect(!urls.contains { $0.hasPrefix(DocumentURLScheme.name) }, "never a peep-doc URL")
-        for link in first.links {
-            #expect(link.width > 0 && link.height > 0)
-            #expect(link.top < tile)
-        }
-        #expect(last.links.allSatisfy { $0.top + $0.height > lastTop }, "only the last tile's links")
-        #expect(!last.links.contains { $0.url.hasSuffix("/other.md") })
+        try await Self.waitUntil { !recorder.states.isEmpty }
+        let window = try #require(session.renderer?.window)
+        session.end()
+        #expect(placing.stopped == [pane])
+        #expect(session.document == nil)
+        #expect(!window.isVisible)
+        session.handle(.command(.zoomIn))
+        #expect(session.pendingSteps == nil, "an ended pane does nothing")
     }
 
-    @Test("clicking an in-page link moves the view; a link to another file opens it, with back and forward")
+    @Test("a placement moves the window over the pane; none hides it; overlay is sent on changes only")
+    func placement() async throws {
+        let files = try Self.makeFiles()
+        let recorder = Recorder()
+        let placing = FakePanePlacing()
+        let session = Self.makeSession(recorder, placing: placing)
+        defer { session.end() }
+        Self.open(files.main, in: session)
+        let pane = RexPaneID(block: Self.block, session: Self.session)
+        let window = try #require(session.renderer?.window)
+        #expect(!window.isVisible, "hidden until placed")
+
+        let frame = NSRect(x: 100, y: 120, width: 400, height: 300)
+        placing.place(pane, PanePlacement(frame: frame, rexWindowNumber: 0))
+        #expect(window.frame == frame)
+        #expect(window.isVisible)
+        #expect(recorder.overlays == [PaneOverlay(isShown: true)])
+
+        let moved = NSRect(x: 140, y: 120, width: 360, height: 300)
+        placing.place(pane, PanePlacement(frame: moved, rexWindowNumber: 0))
+        #expect(window.frame == moved)
+        #expect(recorder.overlays.count == 1, "still shown: nothing sent")
+
+        placing.place(pane, nil)
+        #expect(!window.isVisible)
+        #expect(recorder.overlays == [PaneOverlay(isShown: true), PaneOverlay(isShown: false)])
+        placing.place(pane, nil)
+        #expect(recorder.overlays.count == 2)
+    }
+
+    @Test("an in-page link scrolls; a link to another file opens it, with back and forward")
     func links() async throws {
         let files = try Self.makeFiles()
         let recorder = Recorder()
         let session = Self.makeSession(recorder)
         defer { session.end() }
         Self.open(files.main, in: session)
-        try await Self.waitUntil { !recorder.documents.isEmpty }
-        session.handle(.requestTiles(PaneTileRequest(generation: 1, top: 0, bottom: PaneConversation.tileHeight)))
-        try await Self.waitUntil { !recorder.tiles.isEmpty }
-        let links = try #require(recorder.tiles.first).links
-        let down = try #require(links.first { $0.url.hasSuffix("#far-away") })
-        let other = try #require(links.first { $0.url.hasSuffix("/other.md") })
+        try await Self.waitUntil { !recorder.states.isEmpty }
+        let coordinator = try #require(session.renderer?.coordinator)
+        let pageURL = try #require(coordinator.webView.url)
 
-        session.handle(.click(PanePoint(generation: 1, left: down.left + 2, top: down.top + 2)))
-        try await Self.waitUntil { recorder.documents.count == 2 }
-        let scrolled = recorder.documents[1]
-        #expect(scrolled.generation == 2)
-        #expect(scrolled.top > 3000, "at the heading")
-
-        session.handle(.click(PanePoint(generation: 1, left: other.left + 2, top: other.top + 2)))
+        session.follow(URL(string: "#far-away", relativeTo: pageURL)?.absoluteURL ?? pageURL)
         await session.pendingSteps?.value
-        #expect(recorder.documents.count == 2, "a click on a stale generation does nothing")
-        session.handle(.click(PanePoint(generation: 2, left: other.left + 2, top: other.top + 2)))
-        try await Self.waitUntil { recorder.documents.last?.title == "Other" }
-        #expect(recorder.documents.last?.top == 0)
+        #expect(session.file == files.main)
+        #expect(!recorder.statuses.contains { $0?.hasPrefix("No section") == true }, "\(recorder.statuses)")
+
+        let other = try #require(URL(string: "other.md", relativeTo: pageURL)?.absoluteURL)
+        session.follow(other)
+        try await Self.waitUntil { recorder.states.last?.title == "Other" }
         #expect(session.file?.resolvingSymlinksInPath() == files.other.resolvingSymlinksInPath())
+        #expect(session.history.count == 2)
 
         session.handle(.command(.back))
-        try await Self.waitUntil { recorder.documents.last?.title == "Main" }
-        #expect(recorder.documents.last?.top == scrolled.top, "back returns where the reader was")
+        try await Self.waitUntil { recorder.states.last?.title == "Main" }
+        #expect(session.file == files.main)
         session.handle(.command(.forward))
-        try await Self.waitUntil { recorder.documents.last?.title == "Other" }
+        try await Self.waitUntil { recorder.states.last?.title == "Other" }
+        #expect(session.file?.resolvingSymlinksInPath() == files.other.resolvingSymlinksInPath())
     }
 
-    @Test("a live reload sends a new generation and keeps the client's position")
+    @Test("a live reload shows the page again")
     func liveReload() async throws {
         let files = try Self.makeFiles()
         let recorder = Recorder()
         let session = Self.makeSession(recorder)
         defer { session.end() }
         Self.open(files.main, in: session)
-        try await Self.waitUntil { !recorder.documents.isEmpty }
-        session.handle(.command(.scrolled(top: 2000)))
+        try await Self.waitUntil { !recorder.states.isEmpty }
         let text = try String(contentsOf: files.main, encoding: .utf8)
-        try Data(text.replacingOccurrences(of: "The end.", with: "The new end.").utf8).write(to: files.main)
-        try await Self.waitUntil { recorder.documents.count >= 2 }
-        let reloaded = try #require(recorder.documents.last)
-        #expect(reloaded.generation > 1)
-        #expect(abs(reloaded.top - 2000) < 120, "kept near \(reloaded.top)")
+        try Data(text.replacingOccurrences(of: "# Main", with: "# Main again").utf8).write(to: files.main)
+        try await Self.waitUntil { recorder.states.last?.title == "Main again" }
     }
 
-    @Test("theme, resize, and zoom send new pages; find reports its matches")
+    @Test("theme and zoom change the page; find reports its matches")
     func relayout() async throws {
         let files = try Self.makeFiles()
         let recorder = Recorder()
         let session = Self.makeSession(recorder)
         defer { session.end() }
         Self.open(files.main, in: session)
-        try await Self.waitUntil { !recorder.documents.isEmpty }
-        let height = try #require(recorder.documents.first).pixelHeight
+        try await Self.waitUntil { !recorder.states.isEmpty }
 
         session.handle(.theme(PaneTheme(themeID: "github", isDark: false)))
-        try await Self.waitUntil { recorder.documents.count == 2 }
+        await session.pendingSteps?.value
         #expect(session.renderer?.theme.id == "github")
         #expect(session.renderer?.isDark == false)
 
-        session.handle(.resize(PaneSize(pixelWidth: 400, pixelHeight: 600, scale: 2)))
-        try await Self.waitUntil { recorder.documents.count == 3 }
-        #expect(recorder.documents[2].pixelWidth == 400)
-        #expect(recorder.documents[2].pixelHeight > height, "a narrower page is taller")
-
         session.handle(.command(.zoomIn))
-        try await Self.waitUntil { recorder.documents.count == 4 }
+        await session.pendingSteps?.value
         #expect(session.renderer?.zoom == PageZoom.larger(than: 1))
 
         session.handle(.command(.find("Paragraph 100")))
         try await Self.waitUntil { recorder.statuses.contains("1 of 1") }
-        #expect(recorder.documents.last?.top ?? 0 > 0, "the view moved to the match")
         session.handle(.command(.endFind))
         try await Self.waitUntil { recorder.statuses.last == .some(nil) }
-    }
-
-    @Test("ending the pane unlinks its tiles and closes its document")
-    func ending() async throws {
-        let files = try Self.makeFiles()
-        let recorder = Recorder()
-        let store = PaneTileStore()
-        let session = Self.makeSession(recorder, tiles: store)
-        Self.open(files.main, in: session)
-        try await Self.waitUntil { !recorder.documents.isEmpty }
-        session.handle(.requestTiles(PaneTileRequest(generation: 1, top: 0, bottom: PaneConversation.tileHeight)))
-        try await Self.waitUntil { !recorder.tiles.isEmpty }
-        let name = try #require(recorder.tiles.first).sharedMemoryName
-        #expect(SharedMemory.exists(name: name))
-        session.end()
-        #expect(!SharedMemory.exists(name: name))
-        #expect(store.names.isEmpty)
-        #expect(session.document == nil)
-        session.handle(.command(.zoomIn))
-        #expect(session.pendingSteps == nil, "an ended pane does nothing")
     }
 
     @Test("an unreadable file is a failure the client shows")

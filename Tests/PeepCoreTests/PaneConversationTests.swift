@@ -21,9 +21,4 @@ struct PaneConversationTests {
             release == PaneConversation.socketURL(home: home, app: URL(filePath: "/Applications/./Peep.app")))
         #expect(release.path(percentEncoded: false).utf8.count <= PaneConversation.maximumSocketPath)
     }
-
-    @Test("tiles fit the protocol's limits")
-    func tiles() {
-        #expect(PaneConversation.tileHeight <= PaneLimits.maximumPanePixels)
-    }
 }

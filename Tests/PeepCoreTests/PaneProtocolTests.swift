@@ -5,32 +5,39 @@ import Testing
 
 @Suite("Pane protocol")
 struct PaneProtocolTests {
-    static let size = PaneSize(pixelWidth: 784, pixelHeight: 1254, scale: 2)
+    static let grid = PaneGrid(columns: 49, rows: 38, cellWidth: 16, cellHeight: 33)
     static let theme = PaneTheme(palette: TerminalThemeTests.solarizedDark, isDark: true)
-    static let tile = PaneTile(
-        generation: 3, top: 1024, width: 784, height: 1024, sharedMemoryName: "/peep123-7",
-        links: [PaneLink(left: 90, top: 1100, width: 200, height: 40, url: "https://peep.now/")])
+    static let block = "block:01a26768-c7ad-7e86-b8cd-39949f6cd895"
+    static let session = "session:01a25de3-9cf4-741e-a7f2-e4c0eba7700c"
 
-    static let messages: [PaneMessage] = [
-        .open(PaneOpen(file: "/Users/me/README.md", size: size, theme: theme, opener: "block:01a2")),
-        .open(PaneOpen(file: "/tmp/a.md", size: size, theme: PaneTheme(themeID: "serif", isDark: false))),
-        .resize(size),
-        .theme(theme),
-        .requestTiles(PaneTileRequest(generation: 3, top: 0, bottom: 2048)),
-        .click(PanePoint(generation: 3, left: 100, top: 1120)),
-        .command(.back), .command(.forward), .command(.zoomIn), .command(.zoomOut), .command(.zoomReset),
-        .command(.popOut(top: 4096)), .command(.find("needle")), .command(.findNext), .command(.findPrevious),
-        .command(.endFind), .command(.scrolled(top: 2048)),
-        .queryState,
-        .document(
-            PaneDocument(
-                generation: 3, pixelWidth: 784, pixelHeight: 26890, file: "/Users/me/README.md", title: "Peep",
-                top: 0)),
-        .tile(tile),
-        .state(PaneState(file: "/Users/me/README.md", openedAt: 1_765_000_000.5, opener: nil)),
-        .status("3 of 12"), .status(nil),
-        .failure("The file couldn't be read."),
-    ]
+    static func open(
+        file: String = "/Users/me/README.md", block: String = block, session: String = session, grid: PaneGrid = grid,
+        opener: String? = nil
+    ) -> PaneMessage {
+        .open(PaneOpen(file: file, rexBlock: block, rexSession: session, grid: grid, theme: theme, opener: opener))
+    }
+
+    static let messages: [PaneMessage] =
+        [
+            open(opener: "block:01a2682a-a8a2-7680-bc44-c811d12b083a"),
+            .open(
+                PaneOpen(
+                    file: "/tmp/a.md", rexBlock: block, rexSession: session,
+                    grid: PaneGrid(columns: 80, rows: 24, cellWidth: 0, cellHeight: 0),
+                    theme: PaneTheme(themeID: "serif", isDark: false))),
+            .resize(grid),
+            .theme(theme),
+        ] + PaneScroll.allCases.map { .command(.scroll($0)) } + [
+            .command(.back), .command(.forward), .command(.zoomIn), .command(.zoomOut), .command(.zoomReset),
+            .command(.popOut), .command(.copy), .command(.find("needle")), .command(.findNext),
+            .command(.findPrevious), .command(.endFind),
+            .queryState,
+            .state(PaneState(file: "/Users/me/README.md", title: "Peep", openedAt: 1_765_000_000.5, opener: nil)),
+            .overlay(PaneOverlay(isShown: true)),
+            .overlay(PaneOverlay(isShown: false, reason: "Peep can't find this pane's Rex window.")),
+            .status("3 of 12"), .status(nil),
+            .failure("The file couldn't be read."),
+        ]
 
     @Test("every message round-trips through a frame")
     func roundTrip() throws {
@@ -86,44 +93,25 @@ struct PaneProtocolTests {
 
     static let invalid: [(String, PaneMessage)] = {
         let long = String(repeating: "a", count: PaneLimits.maximumPath + 1)
-        func tile(_ edit: (inout PaneTile) -> Void) -> PaneMessage {
-            var copy = PaneProtocolTests.tile
-            edit(&copy)
-            return .tile(copy)
-        }
         return [
-            ("relative file", .open(PaneOpen(file: "README.md", size: size, theme: theme))),
-            ("long file", .open(PaneOpen(file: "/" + long, size: size, theme: theme))),
-            ("NUL in file", .open(PaneOpen(file: "/a\0b.md", size: size, theme: theme))),
-            ("zero width", .resize(PaneSize(pixelWidth: 0, pixelHeight: 10, scale: 2))),
-            ("huge pane", .resize(PaneSize(pixelWidth: 100_000, pixelHeight: 10, scale: 2))),
-            ("scale", .resize(PaneSize(pixelWidth: 10, pixelHeight: 10, scale: 0))),
-            ("NaN scale", .resize(PaneSize(pixelWidth: 10, pixelHeight: 10, scale: .nan))),
-            ("negative top", .requestTiles(PaneTileRequest(generation: 1, top: -1, bottom: 10))),
-            ("bottom above top", .requestTiles(PaneTileRequest(generation: 1, top: 10, bottom: 5))),
-            ("huge top", .requestTiles(PaneTileRequest(generation: 1, top: Int.max, bottom: Int.max))),
-            ("negative scroll", .command(.scrolled(top: -1))),
-            ("negative generation", .click(PanePoint(generation: -1, left: 0, top: 0))),
+            ("relative file", open(file: "README.md")),
+            ("long file", open(file: "/" + long)),
+            ("NUL in file", open(file: "/a\0b.md")),
+            ("block without kind", open(block: "01a26768-c7ad-7e86-b8cd-39949f6cd895")),
+            ("session as block", open(block: session)),
+            ("block with a path", open(block: "block:../../etc")),
+            ("empty block", open(block: "block:")),
+            ("long block", open(block: "block:" + String(repeating: "a", count: 65))),
+            ("session without kind", open(session: "01a25de3")),
+            ("bad opener", open(opener: "someone else")),
+            ("zero columns", .resize(PaneGrid(columns: 0, rows: 10, cellWidth: 16, cellHeight: 33))),
+            ("huge rows", .resize(PaneGrid(columns: 10, rows: 100_000, cellWidth: 16, cellHeight: 33))),
+            ("negative cell", .resize(PaneGrid(columns: 10, rows: 10, cellWidth: -1, cellHeight: 33))),
+            ("huge cell", .resize(PaneGrid(columns: 10, rows: 10, cellWidth: 16, cellHeight: 5000))),
             ("long query", .command(.find(String(repeating: "x", count: PaneLimits.maximumFindQuery + 1)))),
-            ("shm without slash", tile { $0.sharedMemoryName = "peep1" }),
-            ("long shm", tile { $0.sharedMemoryName = "/" + String(repeating: "p", count: 31) }),
-            ("shm path", tile { $0.sharedMemoryName = "/../etc/passwd" }),
-            ("shm space", tile { $0.sharedMemoryName = "/peep 1" }),
-            ("bare slash", tile { $0.sharedMemoryName = "/" }),
-            ("zero tile", tile { $0.height = 0 }),
-            (
-                "too many links",
-                tile {
-                    $0.links = Array(
-                        repeating: PaneLink(left: 0, top: 0, width: 1, height: 1, url: "#"),
-                        count: PaneLimits.maximumLinksPerTile + 1)
-                }
-            ),
-            (
-                "long link",
-                tile { $0.links = [PaneLink(left: 0, top: 0, width: 1, height: 1, url: long + long + long)] }
-            ),
-            ("NaN time", .state(PaneState(file: "/a.md", openedAt: .nan, opener: nil))),
+            ("NaN time", .state(PaneState(file: "/a.md", title: "", openedAt: .nan, opener: nil))),
+            ("long title", .state(PaneState(file: "/a.md", title: long + long + long, openedAt: 0, opener: nil))),
+            ("long reason", .overlay(PaneOverlay(isShown: false, reason: long + long + long))),
             ("long status", .status(String(repeating: "s", count: PaneLimits.maximumText + 1))),
         ]
     }()

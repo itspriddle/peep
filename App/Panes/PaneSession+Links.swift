@@ -1,26 +1,37 @@
 import AppKit
 import PeepCore
 
-/// A pane's links and pop out (M8, #132).
+/// A pane's links and pop out (M8).
 extension PaneSession {
     // MARK: Links
 
-    func click(_ point: PanePoint) async {
-        guard let renderer, point.generation == generation,
-            let url = try? await renderer.link(atLeft: point.left, top: point.top)
-        else {
+    /// Follows a link the reader clicked in the pane's page: Markdown files open in the pane
+    /// (with back and forward), anchors scroll, web links go to the browser.
+    func follow(_ url: URL) {
+        guard let coordinator = renderer?.coordinator else {
             return
         }
-        let action = LinkPolicy.action(for: url, in: renderer.coordinator.linkContext)
+        let action = LinkPolicy.action(for: url, in: coordinator.linkContext)
         switch action {
         case .scrollToFragment(let fragment):
-            await sendDocument(after: .fragment(fragment))
+            enqueue { session in
+                if (try? await session.renderer?.coordinator.scroll(toFragment: fragment)) != true {
+                    session.send(.status("No section named “#\(fragment.removingPercentEncoding ?? fragment)”"))
+                }
+            }
         case .openDocument(let file, let fragment):
             guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else {
                 send(.status("Couldn’t open “\(file.lastPathComponent)”: the file doesn’t exist"))
                 return
             }
-            visit(file, fragment: fragment, top: 0, addsToHistory: true)
+            enqueue { session in
+                if let coordinator = session.renderer?.coordinator, coordinator.hasLoadedPage,
+                    session.history.indices.contains(session.historyIndex)
+                {
+                    session.history[session.historyIndex].sourceLine = try? await coordinator.currentSourceLine()
+                }
+                session.visit(file, fragment: fragment, line: nil, addsToHistory: true)
+            }
         case .revealInFinder(let file):
             guard UITestHooks.opensLinksOutsideApp else {
                 send(.status("UI test: would show in Finder: \(file.path(percentEncoded: false))"))
@@ -40,14 +51,12 @@ extension PaneSession {
 
     // MARK: Pop out
 
-    /// Opens the file in a Peep window at the pane's position (`top`, pane pixels).
-    func popOut(top: Int) async {
+    /// Opens the file in a Peep window at the pane's reading position.
+    func popOut() async {
         guard let renderer, let file else {
             return
         }
-        try? await renderer.scroll(toPixel: top)
         let line = try? await renderer.coordinator.currentSourceLine()
-        _ = try? await renderer.takeScrollTop()
         NSDocumentController.shared.openDocument(withContentsOf: file, display: true) { document, _, error in
             MainActor.assumeIsolated {
                 if let error {
