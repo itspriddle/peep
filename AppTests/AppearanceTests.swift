@@ -43,9 +43,11 @@ struct AppearanceTests {
     @Test("document windows and web views paint the theme background before the page")
     func noWhiteFlash() throws {
         let controller = DocumentWindowController(themeSettings: ThemeSettings(isPersistent: false))
-        let background = ThemeRegistry.bundled.defaultTheme.background
+        // The window shows the theme's chrome surface around the page card, which paints the
+        // page background (`WindowChromeTests`).
+        let surface = ThemeRegistry.bundled.defaultTheme.background.chromeSurface
         let windowColor = try #require(controller.window?.backgroundColor)
-        for (name, expected) in [(NSAppearance.Name.aqua, background.light), (.darkAqua, background.dark)] {
+        for (name, expected) in [(NSAppearance.Name.aqua, surface.light), (.darkAqua, surface.dark)] {
             let color = try #require(try resolved(windowColor, in: name))
             #expect(Self.matches(color, expected), "\(name.rawValue)")
         }

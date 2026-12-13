@@ -6,4 +6,4 @@ peep:
 
 # Document Theme Fixture
 
-This paragraph is set in the theme the document names in its frontmatter.
+This paragraph is set in the theme.

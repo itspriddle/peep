@@ -16,12 +16,22 @@ extension NSColor {
     }
 
     /// A theme's chrome border (`ThemeBackground.chromeBorder`), resolved for the current
-    /// appearance: under the titlebar, over the status bar, and between the outline and the page.
+    /// appearance: the outline of the page card.
     static func themeBorder(_ background: ThemeBackground) -> NSColor {
         let border = background.chromeBorder
         return NSColor(name: "peepThemeBorder-\(border.light.hex)-\(border.dark.hex)") { appearance in
             let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             return NSColor(isDark ? border.dark : border.light)
+        }
+    }
+
+    /// A theme's chrome surface (`ThemeBackground.chromeSurface`), resolved for the current
+    /// appearance: the window around the page card, and the outline sidebar.
+    static func themeSurface(_ background: ThemeBackground) -> NSColor {
+        let surface = background.chromeSurface
+        return NSColor(name: "peepThemeSurface-\(surface.light.hex)-\(surface.dark.hex)") { appearance in
+            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            return NSColor(isDark ? surface.dark : surface.light)
         }
     }
 

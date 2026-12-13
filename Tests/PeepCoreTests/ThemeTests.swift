@@ -57,6 +57,20 @@ struct ThemeTests {
         }
     }
 
+    @Test("the chrome surface is a little darker than the page, on the same side of dark")
+    func chromeSurface() {
+        func luminance(_ color: ThemeColor) -> Int { Int(color.red) + Int(color.green) + Int(color.blue) }
+        #expect(ThemeColor(0xFF_FF_FF).chromeSurface == ThemeColor(0xF5_F5_F5))
+        #expect(ThemeColor(0).chromeSurface == ThemeColor(0))
+        for theme in ThemeRegistry.bundled.themes {
+            let surface = theme.background.chromeSurface
+            for (color, page) in [(surface.light, theme.background.light), (surface.dark, theme.background.dark)] {
+                #expect(luminance(color) < luminance(page), "\(theme.id)")
+                #expect(color.isDark == page.isDark, "\(theme.id)")
+            }
+        }
+    }
+
     @Test("the page background is generated from the background the app paints before first load")
     func background() throws {
         let css = Theme.github.css

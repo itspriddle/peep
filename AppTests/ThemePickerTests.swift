@@ -38,7 +38,9 @@ final class ThemePickerTests: DocumentWindowTestCase {
     func windowBackgroundMatches(_ controller: DocumentWindowController, _ theme: Theme) throws -> Bool {
         let color = try #require(controller.window?.backgroundColor)
         var matches = true
-        for (name, expected) in [(NSAppearance.Name.aqua, theme.background.light), (.darkAqua, theme.background.dark)] {
+        // The window shows the theme's chrome surface around the page card.
+        let surface = theme.background.chromeSurface
+        for (name, expected) in [(NSAppearance.Name.aqua, surface.light), (.darkAqua, surface.dark)] {
             let appearance = try #require(NSAppearance(named: name))
             var resolved: NSColor?
             appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.sRGB) }

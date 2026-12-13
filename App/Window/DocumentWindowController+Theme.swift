@@ -30,8 +30,8 @@ extension DocumentWindowController {
 
     /// Applies the window's theme and follows registry changes. Called once from `init`.
     func installTheme() {
-        // The titlebar shows the window background (the theme's), with the page's border under it
-        // (`DocumentView`) instead of the system separator.
+        // The titlebar shows the window's chrome surface, with no system separator: the page card
+        // (`DocumentCardViewController`) is drawn on it.
         window?.titlebarAppearsTransparent = true
         window?.titlebarSeparatorStyle = .none
         // The app's appearance (Settings, the system), or one set on the window itself.
@@ -91,15 +91,17 @@ extension DocumentWindowController {
         coordinator.show(theme)
     }
 
-    /// Paints the titlebar and outline sidebar with the theme's background in the window's
-    /// appearance (the sidebar's edge in its border color), and keeps the titlebar's title and
-    /// buttons legible on it. Runs again whenever the window's appearance changes.
+    /// Paints the window's chrome in the theme's colors for the window's appearance: the window
+    /// background (titlebar, the margin around the card) and the outline sidebar on the chrome
+    /// surface, and the page card in the page background with its outline in the border color.
+    /// Keeps the titlebar's title and buttons legible on them. Runs again whenever the window's
+    /// appearance changes.
     ///
     /// The window's own appearance is never changed, so the page's `prefers-color-scheme` always
     /// follows it. When the background's darkness doesn't match that appearance (a custom theme
     /// with one dark background, in Light mode; never a bundled theme), only the chrome is drawn
-    /// in the background's appearance: the titlebar container (title, buttons, tab bar) and the
-    /// sidebar, whose colors are then the one background rather than dynamic ones (which would
+    /// in the background's appearance: the titlebar container (buttons, tab bar), the card's
+    /// title, and the sidebar, whose colors are then the one background rather than dynamic ones (which would
     /// resolve against the forced appearance).
     func applyWindowChrome() {
         guard let window else {
@@ -107,18 +109,20 @@ extension DocumentWindowController {
         }
         let isDark = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let background = isDark ? chrome.background.dark : chrome.background.light
-        window.backgroundColor = .themeBackground(chrome.background)
+        window.backgroundColor = .themeSurface(chrome.background)
+        documentCard?.card.backgroundColor = .themeBackground(chrome.background)
+        documentCard?.card.borderColor = .themeBorder(chrome.background)
         if background.isDark == isDark {
             titlebarContainer?.appearance = nil
+            documentCard?.card.titleLabel.appearance = nil
             outlineController.view.appearance = nil
-            outlineController.chromeView.backgroundColor = .themeBackground(chrome.background)
-            outlineController.chromeView.borderColor = .themeBorder(chrome.background)
+            outlineController.chromeView.backgroundColor = .themeSurface(chrome.background)
         } else {
             let appearance = NSAppearance(named: background.isDark ? .darkAqua : .aqua)
             titlebarContainer?.appearance = appearance
+            documentCard?.card.titleLabel.appearance = appearance
             outlineController.view.appearance = appearance
-            outlineController.chromeView.backgroundColor = NSColor(background)
-            outlineController.chromeView.borderColor = NSColor(background.chromeBorder)
+            outlineController.chromeView.backgroundColor = NSColor(background.chromeSurface)
         }
     }
 

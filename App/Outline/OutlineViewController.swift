@@ -45,6 +45,8 @@ final class OutlineViewController: NSViewController {
         outlineView.outlineTableColumn = column
         outlineView.headerView = nil
         outlineView.style = .sourceList
+        // The sidebar's fill is the chrome view's (the theme's surface), not the system's.
+        outlineView.backgroundColor = .clear
         outlineView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         outlineView.allowsEmptySelection = true
         outlineView.allowsMultipleSelection = false

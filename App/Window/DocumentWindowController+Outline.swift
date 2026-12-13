@@ -49,16 +49,24 @@ extension DocumentWindowController {
         }
     }
 
-    /// The window's content: the outline sidebar and the document.
+    /// The window's content: the outline sidebar and the document card.
+    ///
+    /// The outline is a plain split item rather than a sidebar item, which macOS 26 floats as an
+    /// inset glass panel: it lies flat on the window's chrome surface, full height, under the
+    /// window buttons, beside the card (`DocumentCardViewController`). The divider is invisible
+    /// (`ChromeSplitView`) but still drags.
     func makeSplitViewController(content: NSViewController) -> NSSplitViewController {
         let splitViewController = NSSplitViewController()
-        let sidebar = NSSplitViewItem(sidebarWithViewController: outlineController)
+        splitViewController.splitView = ChromeSplitView()
+        let sidebar = NSSplitViewItem(viewController: outlineController)
         sidebar.minimumThickness = 160
         sidebar.maximumThickness = 420
         sidebar.canCollapse = true
         sidebar.canCollapseFromWindowResize = false
         sidebar.isCollapsed = !wantsOutline
-        let document = NSSplitViewItem(viewController: content)
+        let card = DocumentCardViewController(content: content)
+        documentCard = card
+        let document = NSSplitViewItem(viewController: card)
         document.minimumThickness = 480
         splitViewController.splitViewItems = [sidebar, document]
         splitViewController.view.frame.size = window?.contentLayoutRect.size ?? .zero
@@ -69,6 +77,8 @@ extension DocumentWindowController {
         NotificationCenter.default.addObserver(
             self, selector: #selector(outlineSplitViewDidResize(_:)), name: NSSplitView.didResizeSubviewsNotification,
             object: splitViewController.splitView)
+        card.card.title = window?.title ?? ""
+        applyWindowChrome()
         return splitViewController
     }
 
