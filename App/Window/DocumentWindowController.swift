@@ -43,6 +43,9 @@ final class DocumentWindowController: NSWindowController {
     let outlineController = OutlineViewController()
     /// The sidebar item, once the window's content is built.
     var outlineSidebarItem: NSSplitViewItem?
+    /// The page card around `DocumentView`, once the window's content is built; dropped with it
+    /// (`releaseContent()`).
+    weak var documentCard: DocumentCardViewController?
     /// Whether the outline shows before the sidebar exists (and its last requested state).
     var wantsOutline: Bool
     /// The sidebar's width while last shown (or restored), saved with the window (#43).
@@ -91,8 +94,10 @@ final class DocumentWindowController: NSWindowController {
     var pickedThemeID: String?
     /// The theme the document's frontmatter names (`peep.theme`, #54), from its latest render.
     var documentThemeID: String?
-    /// The theme colors of the titlebar border and status bar, read by `DocumentView`.
+    /// The theme colors of the status bar, read by `DocumentView`.
     let chrome = WindowChrome()
+    /// Shows the window's title in the page card (`+Toolbar.swift`).
+    var windowTitleObservation: NSKeyValueObservation?
     /// Follows the window's appearance (`applyWindowChrome()`).
     var windowAppearanceObservation: NSKeyValueObservation?
     /// Settings' default theme when the window opened: what it shows with neither a pick nor a
@@ -129,7 +134,8 @@ final class DocumentWindowController: NSWindowController {
             isVisible: statusBarPreference.showsStatusBarInNewWindows, isOutlineVisible: wantsOutline)
         let window = DocumentWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 760),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered,
+            defer: true)
         window.minSize = NSSize(width: 480, height: 360)
         window.center()
         super.init(window: window)
@@ -145,6 +151,7 @@ final class DocumentWindowController: NSWindowController {
         installCollapsibleSections()
         installChangeHighlights()
         installTheme()
+        installToolbar()
         installPin()
         installDiagramWindow()
     }
@@ -193,6 +200,11 @@ final class DocumentWindowController: NSWindowController {
         closeDiagramWindow()
         displayTask?.cancel()
         displayTask = nil
+        // The card holds `DocumentView`, and with it the document.
+        documentCard = nil
+        // With a full-size content view, AppKit kept the closed window's content (and so the
+        // document and web view) alive even after it was removed (`StressTests`).
+        window?.styleMask.remove(.fullSizeContentView)
         window?.contentViewController = nil
     }
 

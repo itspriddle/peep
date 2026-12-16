@@ -18,7 +18,8 @@ struct DocumentView: View {
     var body: some View {
         MarkdownWebView(coordinator: coordinator)
             .overlay { RenderProgressIndicator(progress: renderProgress) }
-            .frame(minWidth: 480, minHeight: 360)
+            // The card's pane is at least 480 wide, with its inset on each side.
+            .frame(minWidth: 480 - 2 * DocumentCardViewController.inset, minHeight: 360)
             .safeAreaInset(edge: .top, spacing: 0) { FileStatusBanner(status: document.fileStatus) }
             .safeAreaInset(edge: .top, spacing: 0) {
                 // One inset for both programs' bars (#57, #106): another inset here kept closed
@@ -38,8 +39,6 @@ struct DocumentView: View {
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) { FindBar(find: coordinator.find) }
-            // Outermost, so it sits right under the titlebar (or the tab bar).
-            .safeAreaInset(edge: .top, spacing: 0) { ChromeBorder(chrome: chrome) }
             .overlay(alignment: .bottomLeading) { LinkStatusView(status: coordinator.linkStatus) }
             // After the link status overlay, so it floats above the bar rather than over it.
             .safeAreaInset(edge: .bottom, spacing: 0) {

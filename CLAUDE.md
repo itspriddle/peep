@@ -292,10 +292,10 @@ lock the build database.
   - `Outline/`: `OutlineViewController` (the sidebar's `NSOutlineView`) and `OutlinePreference`
     (default visibility). The window fills it after the first page paints (#58), then on each
     display.
-  - `StatusBar/`: the strip along the bottom of the window (`DocumentView`'s bottom inset):
+  - `StatusBar/`: the strip along the bottom of the page card (`DocumentView`'s bottom inset):
     `StatusBar` (the items, leading; first `WordCountItem`, from `RenderedPage.wordCount`, then
     `ChangesItem` while change marks are out of view; then `PinToggleItem` and
-    `OutlineToggleItem`, trailing, which replaced the toolbar: windows have none), `StatusBarModel` (the window's visibility, and the outline's and pin for the toggles), and
+    `OutlineToggleItem`, trailing; the window's toolbar is empty), `StatusBarModel` (the window's visibility, and the outline's and pin for the toggles), and
     `StatusBarPreference` (default visibility, shown). View > Show/Hide Status Bar (⌘/) is
     `DocumentWindowController+StatusBar.swift`; a new item is a view in `StatusBar`.
   - `WindowPin/`: `WindowPinPreference` (Settings > General's "Keep new windows on top"; the
@@ -312,10 +312,18 @@ lock the build database.
     actions go in `DocumentWindowController+<Feature>.swift`, menu validation in the one
     `validateMenuItem` switch in `+Outline.swift`), `DocumentWindow` (restorable state),
     `DocumentView` (SwiftUI root: find bar, file status and remote image bars, link status),
-    `WindowChrome` (the theme colors of the titlebar border and status bar; the titlebar is
-    transparent over the theme-colored window background, `applyWindowChrome()` also fills the
-    outline sidebar and its edge; it never changes the window's appearance, and when the theme
-    background's darkness doesn't match it, forces only the titlebar container and sidebar).
+    `WindowChrome` (the status bar's theme colors). The window is full-size content under a
+    transparent titlebar and an empty unified toolbar (`+Toolbar.swift`, height only; the system
+    title is hidden). `DocumentCardViewController` / `DocumentCardView` put `DocumentView` on a
+    rounded card (page background, `chromeBorder` outline, the window title in its top band
+    beside the window buttons), inset on the window's `ThemeBackground.chromeSurface`; the
+    outline is a plain split item (not a sidebar item, which macOS 26 floats as glass) on that
+    surface, with an invisible zero-width divider (`ChromeSplitView`) whose grab area
+    `ChromeSplitViewController` moves onto the card's border. `applyWindowChrome()`
+    paints all of it; it never changes the window's appearance, and when the theme
+    background's darkness doesn't match it, forces only the titlebar container, card title, and
+    sidebar. `releaseContent()` drops `.fullSizeContentView`, or AppKit keeps closed windows'
+    content (and documents) alive.
     Dynamic theme `NSColor`s are named by their colors: same-named dynamic colors are equal, and
     AppKit ignores an equal color.
   - `WebView/`: `WebViewCoordinator` owns the `DocumentWebView` (drops, context menu trimming):

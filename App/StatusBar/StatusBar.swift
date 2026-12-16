@@ -3,9 +3,9 @@ import SwiftUI
 /// The strip along the bottom of a document window: quick facts about the document, leading,
 /// and window toggles (pin, outline), trailing. Toggled with View > Show/Hide Status Bar.
 ///
-/// Painted with the window's theme background (`WindowChrome`), under a border in the theme's
-/// border color, so it blends with the page; its text and controls use the scheme that contrasts
-/// with that background.
+/// The bottom of the page card, painted with the theme's page background (`WindowChrome`) and no
+/// border, so it blends with the page; its text and controls use the scheme that contrasts with
+/// that background.
 struct StatusBar: View {
     let document: MarkdownDocument
     let model: StatusBarModel
@@ -18,24 +18,21 @@ struct StatusBar: View {
 
     var body: some View {
         let colors = chrome.colors(in: colorScheme)
-        VStack(spacing: 0) {
-            ChromeBorder(chrome: chrome)
-            HStack(spacing: 12) {
-                WordCountItem(count: document.content?.page.wordCount)
-                if let changes = model.offScreenChanges {
-                    ChangesItem(changes: changes, scrollToNext: scrollToNextChange)
-                }
-                Spacer(minLength: 0)
-                PinToggleItem(isPinned: model.isPinned, toggle: togglePinned)
-                OutlineToggleItem(isOutlineVisible: model.isOutlineVisible, toggle: toggleOutline)
+        HStack(spacing: 12) {
+            WordCountItem(count: document.content?.page.wordCount)
+            if let changes = model.offScreenChanges {
+                ChangesItem(changes: changes, scrollToNext: scrollToNextChange)
             }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-            .frame(height: 22)
-            .environment(\.colorScheme, colors.contentScheme)
+            Spacer(minLength: 0)
+            PinToggleItem(isPinned: model.isPinned, toggle: togglePinned)
+            OutlineToggleItem(isOutlineVisible: model.isOutlineVisible, toggle: toggleOutline)
         }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .padding(.horizontal, 12)
+        .frame(height: 26)
+        .environment(\.colorScheme, colors.contentScheme)
         .background(Color(colors.background))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("status-bar")

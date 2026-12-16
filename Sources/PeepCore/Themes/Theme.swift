@@ -78,6 +78,12 @@ public struct ThemeBackground: Sendable, Equatable {
     public var chromeBorder: ThemeBackground {
         ThemeBackground(light: light.chromeBorder, dark: dark.chromeBorder)
     }
+
+    /// The window's own surface around the page (titlebar, outline sidebar), for each appearance
+    /// (`ThemeColor.chromeSurface`).
+    public var chromeSurface: ThemeBackground {
+        ThemeBackground(light: light.chromeSurface, dark: dark.chromeSurface)
+    }
 }
 
 /// An opaque sRGB color.
@@ -121,6 +127,12 @@ public struct ThemeColor: Sendable, Equatable {
     /// status bar are painted with the background itself).
     public var chromeBorder: ThemeColor {
         isDark ? mixed(with: ThemeColor(0xFF_FF_FF), fraction: 0.15) : mixed(with: ThemeColor(0), fraction: 0.12)
+    }
+
+    /// The window's surface around the page card when this is the page background: a little
+    /// darker, so the page reads as a sheet on it (the outline sidebar sits on it too).
+    public var chromeSurface: ThemeColor {
+        mixed(with: ThemeColor(0), fraction: isDark ? 0.2 : 0.04)
     }
 
     /// This color moved `fraction` (clamped to 0...1) of the way toward `other`, per sRGB

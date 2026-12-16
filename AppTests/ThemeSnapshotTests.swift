@@ -124,7 +124,8 @@ final class ThemeSnapshotTests: DocumentWindowTestCase {
             themeSettings: themes)
         let window = try #require(controller.window)
         window.appearance = NSAppearance(named: appearance)
-        window.setContentSize(NSSize(width: Self.width, height: 760))
+        // The web view is `width` wide inside the page card's inset.
+        window.setContentSize(NSSize(width: Self.width + 2 * DocumentCardViewController.inset, height: 760))
         document.addWindowController(controller)
         documents.append(document)
         try await until("the first load") { controller.coordinator.hasLoadedPage }

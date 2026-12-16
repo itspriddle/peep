@@ -5,9 +5,9 @@ import Testing
 
 @testable import PeepApp
 
-/// The window's chrome blends with its theme: the titlebar shows the theme background, the
-/// border and status bar use its colors, and the title stays legible on a background whose
-/// darkness doesn't match the system appearance.
+/// The window's chrome blends with its theme: the window and outline show the theme's chrome
+/// surface, the page card its background and border colors, the status bar its background, and
+/// the title stays legible on a background whose darkness doesn't match the system appearance.
 @MainActor
 @Suite("Window chrome", .serialized, .timeLimit(.minutes(1)))
 final class WindowChromeTests: DocumentWindowTestCase {
@@ -24,17 +24,56 @@ final class WindowChromeTests: DocumentWindowTestCase {
         return result
     }
 
-    @Test("the titlebar is transparent over the theme background, without the system separator")
+    @Test("the titlebar is transparent over the chrome surface, with the page in a card")
     func titlebar() async throws {
         defer { closeAll() }
         let (_, controller) = try await open()
         let window = try #require(controller.window)
         #expect(window.titlebarAppearsTransparent)
         #expect(window.titlebarSeparatorStyle == .none)
+        #expect(window.styleMask.contains(.fullSizeContentView))
+        #expect(window.toolbarStyle == .unified)
+        #expect(window.toolbar?.allowsUserCustomization == false)
         let background = Theme.github.background
-        #expect(resolved(window.backgroundColor, in: .aqua) == NSColor(background.light).usingColorSpace(.sRGB))
-        #expect(resolved(window.backgroundColor, in: .darkAqua) == NSColor(background.dark).usingColorSpace(.sRGB))
+        let surface = background.chromeSurface
+        #expect(resolved(window.backgroundColor, in: .aqua) == NSColor(surface.light).usingColorSpace(.sRGB))
+        #expect(resolved(window.backgroundColor, in: .darkAqua) == NSColor(surface.dark).usingColorSpace(.sRGB))
         #expect(controller.chrome.background == background)
+        let card = try #require(controller.documentCard?.card)
+        #expect(resolved(card.backgroundColor, in: .aqua) == NSColor(background.light).usingColorSpace(.sRGB))
+        #expect(
+            resolved(card.borderColor, in: .darkAqua) == NSColor(background.dark.chromeBorder).usingColorSpace(.sRGB))
+        #expect(card.isDescendant(of: try #require(window.contentView)))
+    }
+
+    @Test("the sidebar drags by the card's border, not by the invisible divider beside it")
+    func dividerGrabArea() async throws {
+        defer { closeAll() }
+        let (_, controller) = try await open()
+        let window = try #require(controller.window)
+        let splitViewController = try #require(window.contentViewController as? ChromeSplitViewController)
+        let splitView = splitViewController.splitView
+        let card = try #require(controller.documentCard?.card)
+
+        /// The view a click lands on, `offset` points right of the card's border.
+        func hit(_ offset: CGFloat) -> NSView? {
+            let border = card.convert(card.bounds, to: splitView).minX
+            let point = NSPoint(x: border + offset, y: splitView.bounds.midY)
+            return splitView.hitTest(splitView.convert(point, to: splitView.superview))
+        }
+
+        controller.setOutlineVisible(true, animated: false)
+        window.layoutIfNeeded()
+        let overlap = ChromeSplitViewController.cardOverlap
+        for offset in [1 - DocumentCardViewController.inset, 0.5, overlap - 1] {
+            #expect(hit(offset) === splitView, "\(offset) pt from the border")
+        }
+        #expect(hit(overlap + 2) !== splitView, "the page keeps its clicks")
+        #expect(hit(-DocumentCardViewController.inset - 2) !== splitView, "the outline keeps its clicks")
+
+        controller.setOutlineVisible(false, animated: false)
+        window.layoutIfNeeded()
+        #expect(hit(overlap - 1) !== splitView, "nothing to drag with the outline hidden")
     }
 
     @Test("switching themes recolors the chrome")
@@ -47,14 +86,18 @@ final class WindowChromeTests: DocumentWindowTestCase {
         for (name, color) in [
             (NSAppearance.Name.aqua, Theme.serif.background.light), (.darkAqua, Theme.serif.background.dark),
         ] {
-            let expected = NSColor(color).usingColorSpace(.sRGB)
-            #expect(resolved(window.backgroundColor, in: name) == expected, "titlebar, \(name.rawValue)")
+            let surface = NSColor(color.chromeSurface).usingColorSpace(.sRGB)
+            #expect(resolved(window.backgroundColor, in: name) == surface, "titlebar, \(name.rawValue)")
             #expect(
-                resolved(controller.outlineController.chromeView.backgroundColor, in: name) == expected,
+                resolved(controller.outlineController.chromeView.backgroundColor, in: name) == surface,
                 "sidebar, \(name.rawValue)")
+            let card = try #require(controller.documentCard?.card)
             #expect(
-                resolved(controller.outlineController.chromeView.borderColor, in: name)
-                    == NSColor(color.chromeBorder).usingColorSpace(.sRGB), "sidebar edge, \(name.rawValue)")
+                resolved(card.backgroundColor, in: name) == NSColor(color).usingColorSpace(.sRGB),
+                "card, \(name.rawValue)")
+            #expect(
+                resolved(card.borderColor, in: name) == NSColor(color.chromeBorder).usingColorSpace(.sRGB),
+                "card outline, \(name.rawValue)")
         }
     }
 
@@ -64,12 +107,9 @@ final class WindowChromeTests: DocumentWindowTestCase {
         let (_, controller) = try await open("---\npeep:\n  theme: serif\n---\n# Title\n")
         #expect(controller.chrome.background == Theme.serif.background)
         let window = try #require(controller.window)
-        #expect(
-            resolved(window.backgroundColor, in: .darkAqua)
-                == NSColor(Theme.serif.background.dark).usingColorSpace(.sRGB))
-        #expect(
-            resolved(controller.outlineController.chromeView.backgroundColor, in: .darkAqua)
-                == NSColor(Theme.serif.background.dark).usingColorSpace(.sRGB))
+        let surface = NSColor(Theme.serif.background.dark.chromeSurface).usingColorSpace(.sRGB)
+        #expect(resolved(window.backgroundColor, in: .darkAqua) == surface)
+        #expect(resolved(controller.outlineController.chromeView.backgroundColor, in: .darkAqua) == surface)
     }
 
     @Test("a dark background in Light mode gets a dark titlebar and sidebar, and the page stays light")
@@ -85,12 +125,13 @@ final class WindowChromeTests: DocumentWindowTestCase {
         #expect(window.appearance?.name == .aqua, "the window's own appearance is never changed")
         #expect(titlebar.appearance?.name == .darkAqua)
         #expect(controller.outlineController.view.appearance?.name == .darkAqua, "the sidebar is chrome")
+        #expect(controller.documentCard?.card.titleLabel.appearance?.name == .darkAqua, "the title is chrome")
         #expect(
             controller.coordinator.webView.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
         #expect(
             resolved(controller.outlineController.chromeView.backgroundColor, in: .darkAqua)
-                == NSColor(Self.midnight.background.light).usingColorSpace(.sRGB),
-            "the sidebar keeps the light-appearance background under its dark appearance")
+                == NSColor(Self.midnight.background.light.chromeSurface).usingColorSpace(.sRGB),
+            "the sidebar keeps the light-appearance surface under its dark appearance")
 
         // The window's appearance changes (the app's, or set on the window): the chrome follows.
         window.appearance = NSAppearance(named: .darkAqua)
@@ -123,7 +164,6 @@ final class WindowChromeTests: DocumentWindowTestCase {
         let chrome = WindowChrome(background: Theme.github.background)
         let light = chrome.colors(in: .light)
         #expect(light.background == Theme.github.background.light)
-        #expect(light.border == Theme.github.background.light.chromeBorder)
         #expect(light.contentScheme == .light)
         #expect(chrome.colors(in: .dark).contentScheme == .dark)
 

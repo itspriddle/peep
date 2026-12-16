@@ -337,11 +337,13 @@ extension OutlineTests {
         #expect(coder.keys.contains(DocumentWindowController.outlineVisibleStateKey))
     }
 
-    @Test("the outline toggle moved to the status bar: the window has no toolbar")
-    func noToolbar() async throws {
+    @Test("the outline toggle is in the status bar: the window's toolbar is empty")
+    func emptyToolbar() async throws {
         defer { close() }
         let (_, controller) = try await open("# One\n")
-        #expect(controller.window?.toolbar == nil)
+        let toolbar = try #require(controller.window?.toolbar)
+        #expect(toolbar.items.isEmpty)
+        #expect(!toolbar.allowsUserCustomization)
     }
 
     @Test("the status bar's outline toggle follows the outline's visibility")
