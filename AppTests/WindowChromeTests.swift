@@ -46,6 +46,36 @@ final class WindowChromeTests: DocumentWindowTestCase {
         #expect(card.isDescendant(of: try #require(window.contentView)))
     }
 
+    @Test("the sidebar drags by the card's border, not by the invisible divider beside it")
+    func dividerGrabArea() async throws {
+        defer { closeAll() }
+        let (_, controller) = try await open()
+        let window = try #require(controller.window)
+        let splitViewController = try #require(window.contentViewController as? ChromeSplitViewController)
+        let splitView = splitViewController.splitView
+        let card = try #require(controller.documentCard?.card)
+
+        /// The view a click lands on, `offset` points right of the card's border.
+        func hit(_ offset: CGFloat) -> NSView? {
+            let border = card.convert(card.bounds, to: splitView).minX
+            let point = NSPoint(x: border + offset, y: splitView.bounds.midY)
+            return splitView.hitTest(splitView.convert(point, to: splitView.superview))
+        }
+
+        controller.setOutlineVisible(true, animated: false)
+        window.layoutIfNeeded()
+        let overlap = ChromeSplitViewController.cardOverlap
+        for offset in [1 - DocumentCardViewController.inset, 0.5, overlap - 1] {
+            #expect(hit(offset) === splitView, "\(offset) pt from the border")
+        }
+        #expect(hit(overlap + 2) !== splitView, "the page keeps its clicks")
+        #expect(hit(-DocumentCardViewController.inset - 2) !== splitView, "the outline keeps its clicks")
+
+        controller.setOutlineVisible(false, animated: false)
+        window.layoutIfNeeded()
+        #expect(hit(overlap - 1) !== splitView, "nothing to drag with the outline hidden")
+    }
+
     @Test("switching themes recolors the chrome")
     func themeSwitch() async throws {
         defer { closeAll() }

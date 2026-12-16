@@ -63,4 +63,21 @@ final class OutlineUITests: XCTestCase {
         peep.outline(in: window).menuItems["Expand All"].click()
         XCTAssertTrue(middle.waitForExistence(timeout: PeepUITestApp.defaultTimeout))
     }
+
+    func testDraggingTheCardBorderResizesTheSidebar() throws {
+        let peep = try PeepUITestApp.launch(openingFixture: "outline.md", arguments: ["-OutlineVisible", "YES"])
+        self.peep = peep
+        let window = peep.waitForWindow(titled: "Outline Fixture")
+        peep.waitForRenderedText("Intro paragraph.", in: window)
+        let outline = peep.outline(in: window)
+        XCTAssertTrue(outline.waitForExistence(timeout: PeepUITestApp.defaultTimeout))
+        let width = outline.frame.width
+
+        // The card's border is 8 pt right of the sidebar; grab just inside it, over the page.
+        let border = window.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: outline.frame.maxX - window.frame.minX + 10, dy: window.frame.height / 2))
+        border.press(forDuration: 0.2, thenDragTo: border.withOffset(CGVector(dx: 60, dy: 0)))
+
+        XCTAssertEqual(outline.frame.width, width + 60, accuracy: 3, "the border follows the pointer")
+    }
 }

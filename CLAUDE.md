@@ -318,7 +318,8 @@ lock the build database.
     rounded card (page background, `chromeBorder` outline, the window title in its top band
     beside the window buttons), inset on the window's `ThemeBackground.chromeSurface`; the
     outline is a plain split item (not a sidebar item, which macOS 26 floats as glass) on that
-    surface, with an invisible zero-width divider (`ChromeSplitView`). `applyWindowChrome()`
+    surface, with an invisible zero-width divider (`ChromeSplitView`) whose grab area
+    `ChromeSplitViewController` moves onto the card's border. `applyWindowChrome()`
     paints all of it; it never changes the window's appearance, and when the theme
     background's darkness doesn't match it, forces only the titlebar container, card title, and
     sidebar. `releaseContent()` drops `.fullSizeContentView`, or AppKit keeps closed windows'

@@ -54,9 +54,9 @@ extension DocumentWindowController {
     /// The outline is a plain split item rather than a sidebar item, which macOS 26 floats as an
     /// inset glass panel: it lies flat on the window's chrome surface, full height, under the
     /// window buttons, beside the card (`DocumentCardViewController`). The divider is invisible
-    /// (`ChromeSplitView`) but still drags.
+    /// (`ChromeSplitView`) and drags by the card's border (`ChromeSplitViewController`).
     func makeSplitViewController(content: NSViewController) -> NSSplitViewController {
-        let splitViewController = NSSplitViewController()
+        let splitViewController = ChromeSplitViewController()
         splitViewController.splitView = ChromeSplitView()
         let sidebar = NSSplitViewItem(viewController: outlineController)
         sidebar.minimumThickness = 160
