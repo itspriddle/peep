@@ -8,9 +8,6 @@ echo '# Markdown' | peep
 peep --html README.md > README.html
 ```
 
-- `hsl(212, 92%, 45%)`
-- `#0969DA`
-
 > **Status:** early development. Website: [peep.now](https://peep.now). See
 > [docs/VISION.md](docs/VISION.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
